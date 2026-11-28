@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- このファイルを Directory.Build.props にコピーし、YMM4 のインストール先に書き換えること。
+         公式サンプルと同じ仕組み。末尾の \ を忘れないこと。 -->
+    <YMM4DirPath>D:\YMM4\</YMM4DirPath>
+  </PropertyGroup>
+</Project>
