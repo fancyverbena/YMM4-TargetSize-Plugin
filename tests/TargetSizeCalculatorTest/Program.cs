@@ -30,4 +30,60 @@ Run(1, 600, 320, 3, 1920, 1080, "600s / 1MB / audio 320kbps (Impossibleケース
 double est = TargetSizeCalculator.EstimateSizeMB(8128, 600);
 Console.WriteLine($"--- EstimateSizeMB(8128kbps, 600s) = {est:F2} MB");
 
+// ---- エンコーダ選択のチェック ----
+void CheckEncoder(string label, string encodersOutput, string? expected)
+{
+    var names = EncoderSelection.ParseEncoderNames(encodersOutput);
+    string? chosen = EncoderSelection.ChooseEncoder(names);
+    Console.WriteLine($"--- EncoderSelection: {label}");
+    Console.WriteLine($"  parsed={string.Join(",", names.Order())}");
+    Console.WriteLine($"  chosen={chosen ?? "(none)"} expected={expected ?? "(none)"}");
+    if (chosen != expected)
+    {
+        Console.WriteLine("  FAIL: encoder choice mismatch!");
+        Environment.ExitCode = 1;
+    }
+    if (chosen != null)
+        Console.WriteLine($"  args(3543k)={EncoderSelection.BuildEncoderArguments(chosen, 3543)}");
+}
+
+// YMM4同梱ffmpeg相当: libx264/libx265無し、libopenh264 + amf あり
+CheckEncoder("bundled ffmpeg (no libx264, has libopenh264+amf)", """
+Encoders:
+ V..... = Video
+ A..... = Audio
+ S..... = Subtitle
+ .D.... = Draw horizontal band
+ ------
+ V....D libopenh264          libopenh264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+ V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
+ V....D libaom-av1           libaom AV1 (codec av1)
+ V....D libsvtav1            SVT-AV1 (codec av1)
+ V....D libvpx-vp9           libvpx VP9 (codec vp9)
+ A....D aac                  AAC (Advanced Audio Coding)
+""", "libopenh264");
+
+// フル版ffmpeg相当: libx264 が最優先
+CheckEncoder("full ffmpeg (has libx264)", """
+ ------
+ V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+ V....D libx264rgb           libx264 H.264 RGB (codec h264)
+ V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)
+ A....D aac                  AAC (Advanced Audio Coding)
+""", "libx264");
+
+// GPUのみ
+CheckEncoder("amf only", """
+ ------
+ V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
+ A....D aac                  AAC (Advanced Audio Coding)
+""", "h264_amf");
+
+// 対応エンコーダ無し
+CheckEncoder("none", """
+ ------
+ V....D libvpx-vp9           libvpx VP9 (codec vp9)
+ A....D aac                  AAC (Advanced Audio Coding)
+""", null);
+
 Console.WriteLine("Done.");

@@ -159,8 +159,9 @@ notepad Directory.Build.props
 
 ## 7. 出力を開始して mp4 が出来るか確認する
 
-エンコード本処理は実装済みです（映像 libx264 + 音声 AAC を別々の ffmpeg で受け、
-最後に多重化）。確認してほしいのは次の点です:
+エンコード本処理は実装済みです（映像 H.264 + 音声 AAC を別々の ffmpeg で受け、
+最後に多重化）。映像エンコーダは自動選択で、YMM4 同梱 ffmpeg では libopenh264 が
+選ばれます（同梱版に libx264 が無いため）。確認してほしいのは次の点です:
 
 1. 出力が最後まで完走して **mp4 が出来る**こと
    - `ffmpeg.exe が見つかりません` というエラーが出たら、案内された場所
@@ -172,6 +173,7 @@ notepad Directory.Build.props
 このログファイルの中身を Muse に貼ってください。
 特に次の行が重要です:
 
+- `VideoEncoder=` の行（同梱 ffmpeg なら `libopenh264` のはず）
 - `FirstFrameBytes` が `ExpectedBgraBytes`（= `Width × Height × 4`）と一致するか
 - `ActualSizeMB` と `RatioPercent`（目標に対する実容量の割合）
 - `OvershootRetry` の行があるか（目標超過で再エンコードが走った場合）

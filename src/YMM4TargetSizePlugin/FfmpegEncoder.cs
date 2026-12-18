@@ -21,11 +21,20 @@
 // 構成:
 //   WriteVideo / WriteAudio は別スレッドから並行に呼ばれる (実機スタックトレースで確認)。
 //   そのため映像と音声で ffmpeg プロセスを分け、それぞれ stdin パイプで受ける:
-//     映像: rawvideo (bgra) -> 一時 mp4 (libx264, 目標ビットレート ABR)
+//     映像: rawvideo (bgra) -> 一時 mp4 (H.264, 目標ビットレート ABR)
 //     音声: f32le ステレオ   -> 一時 m4a (AAC)
 //   Finish() で両 stdin を閉じて終了を待ち、-c copy で最終 mp4 に多重化する。
 //   実容量が目標を 2% 超えて超過していたら、映像だけビットレートを下げて
 //   再エンコードしてから再多重化する (1 回だけ)。
+//
+// 映像エンコーダ選択 (2026-12-18 実機で判明):
+//   YMM4 同梱 ffmpeg (Resources\bin\x64\ffmpeg\ffmpeg.exe) は
+//   --disable-libx264 でビルドされており libx264 が使えない
+//   (libopenh264 / h264_amf 等は入っている)。
+//   そのため ffmpeg の候補ごとに -encoders を調べて、
+//   EncoderSelection の優先順位 (libx264 > libopenh264 > h264_amf >
+//   h264_nvenc > h264_qsv) で最も良い組み合わせを選ぶ。
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -46,7 +55,11 @@ namespace YMM4TargetSizePlugin
         private readonly object _audioLock = new();
         private readonly object _logLock = new();
 
+        // ffmpeg パス -> 利用可能エンコーダ名の集合 (出力のたびに調べ直さない)
+        private static readonly ConcurrentDictionary<string, HashSet<string>> EncoderCache = new();
+
         private string? _ffmpegPath;
+        private string? _videoEncoder;
         private string? _tempDir;
         private FfmpegProcess? _videoProcess;
         private FfmpegProcess? _audioProcess;
@@ -77,17 +90,49 @@ namespace YMM4TargetSizePlugin
             if (_started) return;
             _started = true;
             WriteInitialLog();
-            _ffmpegPath = FindFfmpeg()
-                ?? throw new InvalidOperationException(
+            var candidates = FindFfmpegCandidates();
+            if (candidates.Count == 0)
+            {
+                throw new InvalidOperationException(
                     "ffmpeg.exe が見つかりませんでした。次のいずれかの場所に ffmpeg.exe を置いてください: " +
                     "(1) このプラグインのフォルダ (user\\plugin\\YMM4TargetSizePlugin\\), " +
                     "(2) YMM4 のインストールフォルダ以下, (3) PATH の通ったフォルダ。" +
                     "YMM4 本体の FFmpeg 出力機能を一度使うと YMM4 フォルダ以下にダウンロードされる場合があります。");
+            }
+            // 候補ごとに使えるエンコーダを調べ、優先順位が最も良い組み合わせを選ぶ。
+            // (例: YMM4同梱ffmpegはlibx264無しだが、PATH側にlibx264入りがあればそちらを使う)
+            string? bestPath = null;
+            string? bestEncoder = null;
+            int bestRank = int.MaxValue;
+            foreach (string candidate in candidates)
+            {
+                string? encoder = EncoderSelection.ChooseEncoder(ProbeEncoders(candidate));
+                if (encoder == null) continue;
+                int rank = EncoderSelection.PreferenceRank(encoder);
+                if (rank < bestRank)
+                {
+                    bestRank = rank;
+                    bestPath = candidate;
+                    bestEncoder = encoder;
+                    if (rank == 0) break; // libx264 が見つかればそれ以上探さない
+                }
+            }
+            if (bestPath == null || bestEncoder == null)
+            {
+                throw new InvalidOperationException(
+                    "使える H.264 エンコーダ (libx264 / libopenh264 / h264_amf / h264_nvenc / h264_qsv) " +
+                    "を持つ ffmpeg が見つかりませんでした。" +
+                    "libx264 入りの ffmpeg.exe をこのプラグインのフォルダ " +
+                    "(user\\plugin\\YMM4TargetSizePlugin\\) に置いて再試行してください。");
+            }
+            _ffmpegPath = bestPath;
+            _videoEncoder = bestEncoder;
             _tempDir = Path.Combine(Path.GetTempPath(), "YMM4TargetSize_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
             _videoTempPath = Path.Combine(_tempDir, "video.mp4");
             _audioTempPath = Path.Combine(_tempDir, "audio.m4a");
             AppendLog($"FfmpegPath={_ffmpegPath}");
+            AppendLog($"VideoEncoder={_videoEncoder}");
         }
 
         // ---------------- 映像 ----------------
@@ -152,8 +197,7 @@ namespace YMM4TargetSizePlugin
                 ? "-vf scale=trunc(iw/2)*2:trunc(ih/2)*2 "
                 : "";
             return $"-y -f rawvideo -pix_fmt {pixFmt} -s {_width}x{_height} -r {_fps} -i pipe:0 -an " +
-                   $"{vf}-c:v libx264 -preset medium -b:v {VideoKbps}k -maxrate {VideoKbps}k " +
-                   $"-bufsize {VideoKbps * 2}k -pix_fmt yuv420p \"{_videoTempPath}\"";
+                   $"{vf}{EncoderSelection.BuildEncoderArguments(_videoEncoder!, VideoKbps)} \"{_videoTempPath}\"";
         }
 
         // ---------------- 音声 ----------------
@@ -218,9 +262,8 @@ namespace YMM4TargetSizePlugin
                     AppendLog($"OvershootRetry: {VideoKbps}k -> {reducedKbps}k");
                     string retryPath = Path.Combine(_tempDir!, "video_retry.mp4");
                     RunFfmpegAndWait(
-                        $"-y -i \"{_videoTempPath}\" -an -c:v libx264 -preset medium " +
-                        $"-b:v {reducedKbps}k -maxrate {reducedKbps}k -bufsize {reducedKbps * 2}k " +
-                        $"-pix_fmt yuv420p \"{retryPath}\"",
+                        $"-y -i \"{_videoTempPath}\" -an " +
+                        $"{EncoderSelection.BuildEncoderArguments(_videoEncoder!, reducedKbps)} \"{retryPath}\"",
                         "再エンコード", TimeSpan.FromHours(6));
                     Mux(retryPath, hasAudio ? _audioTempPath : null, _outputPath);
                     actualBytes = new FileInfo(_outputPath).Length;
@@ -317,23 +360,33 @@ namespace YMM4TargetSizePlugin
             }
         }
 
-        private string? FindFfmpeg()
+        /// <summary>
+        /// ffmpeg の候補を優先順に列挙する (重複除去)。
+        /// 設定で明示されたパスがある場合はそれだけを使う。
+        /// </summary>
+        private List<string> FindFfmpegCandidates()
         {
             string exeName = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
+            var candidates = new List<string>();
+            void Add(string? path)
+            {
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path) &&
+                    !candidates.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(path);
+            }
 
-            // 1. 設定で明示されたパス
+            // 1. 設定で明示されたパス (あればそれだけ)
             if (!string.IsNullOrWhiteSpace(_settings.FfmpegPath) && File.Exists(_settings.FfmpegPath))
-                return _settings.FfmpegPath;
+            {
+                Add(_settings.FfmpegPath);
+                return candidates;
+            }
 
             // 2. このプラグインのフォルダ
             string? pluginDir = Path.GetDirectoryName(typeof(FfmpegEncoder).Assembly.Location);
-            if (pluginDir != null)
-            {
-                string candidate = Path.Combine(pluginDir, exeName);
-                if (File.Exists(candidate)) return candidate;
-            }
+            if (pluginDir != null) Add(Path.Combine(pluginDir, exeName));
 
-            // 3. YMM4 インストールフォルダ以下 (本体がダウンロードした ffmpeg を探す)
+            // 3. YMM4 インストールフォルダ以下 (同梱/ダウンロードされた ffmpeg を探す)
             string? ymmDir = null;
             try
             {
@@ -343,13 +396,12 @@ namespace YMM4TargetSizePlugin
             catch { }
             if (ymmDir != null && Directory.Exists(ymmDir))
             {
-                string direct = Path.Combine(ymmDir, exeName);
-                if (File.Exists(direct)) return direct;
+                Add(Path.Combine(ymmDir, exeName));
                 try
                 {
                     foreach (string found in Directory.EnumerateFiles(
                                  ymmDir, exeName, SearchOption.AllDirectories))
-                        return found;
+                        Add(found);
                 }
                 catch
                 {
@@ -364,11 +416,54 @@ namespace YMM4TargetSizePlugin
                 foreach (string dir in pathEnv.Split(Path.PathSeparator))
                 {
                     if (string.IsNullOrWhiteSpace(dir)) continue;
-                    string candidate = Path.Combine(dir.Trim(), exeName);
-                    if (File.Exists(candidate)) return candidate;
+                    Add(Path.Combine(dir.Trim(), exeName));
                 }
             }
-            return null;
+            return candidates;
+        }
+
+        /// <summary>
+        /// ffmpeg -encoders を実行して利用可能エンコーダ名の集合を得る (パス単位でキャッシュ)。
+        /// 調べられなかった場合は空集合を返し、その候補は選ばれない。
+        /// </summary>
+        private HashSet<string> ProbeEncoders(string ffmpegPath)
+        {
+            return EncoderCache.GetOrAdd(ffmpegPath, path =>
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = path,
+                        Arguments = "-hide_banner -encoders",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                    };
+                    using var process = new Process { StartInfo = psi };
+                    process.Start();
+                    var stdoutTask = process.StandardOutput.ReadToEndAsync();
+                    var stderrTask = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(30000))
+                    {
+                        try { process.Kill(entireProcessTree: true); } catch { }
+                        AppendLog($"EncoderProbeTimeout={path}");
+                        return new HashSet<string>();
+                    }
+                    string stdout = stdoutTask.GetAwaiter().GetResult();
+                    string stderr = stderrTask.GetAwaiter().GetResult();
+                    var names = EncoderSelection.ParseEncoderNames(stdout + "\n" + stderr);
+                    AppendLog($"EncoderProbe[{path}]=" +
+                              string.Join(",", EncoderSelection.PreferredEncoders.Where(names.Contains)));
+                    return names;
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"EncoderProbeFailed[{path}]={ex.Message}");
+                    return new HashSet<string>();
+                }
+            });
         }
 
         // ---------------- ログ ----------------
