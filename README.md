@@ -18,7 +18,7 @@ GitHub トピック: `ymm4-plugin`, `ymm4-video-writer`
 | 部分 | 状態 |
 |---|---|
 | 計算コア `TargetSizeCalculator` | ✅ 実装済み・単体テスト実行済み（下記参照） |
-| プラグインの骨格（`IVideoFileWriterPlugin` / `IVideoFileWriter`） | ✅ 公式サンプル通りに実装。サンプルから写したスタブ API に対してコンパイル成功（0 エラー）を確認済み |
+| プラグインの骨格（`IVideoFileWriterPlugin` / `IVideoFileWriter`） | ✅ 公式サンプル通りに実装。2026-12-18 に公式 YMM4 v4.58.0.0 の実 DLL（net11.0）に対して Linux 上で `EnableWindowsTargeting=true` ビルド成功（0 警告・0 エラー）を確認済み。Windows 実機での読み込みは未確認 |
 | 設定画面（WPF をコードで構築） | ✅ 実装済み（表示・推定計算まで） |
 | 実際のエンコード（ffmpeg へフレームを流す処理） | ❌ **未実装（意図的なスタブ）**。`FfmpegEncoder.Start()` は計画中の ffmpeg 引数を `.targetsize.log` に書いた上で `NotImplementedException` を投げます |
 
@@ -33,25 +33,24 @@ GitHub トピック: `ymm4-plugin`, `ymm4-video-writer`
 
 ### その他の未確認事項（TODO）
 
-- `VideoInfo` の C# プロパティ名・型（`FPS` / `Hz` / `Width` / `Height`）。プロジェクトファイル (.ymmp) の JSON キーとしては同名を確認済みですが、DLL 参照時の IntelliSense で要確認
 - YMM4 が `GetVideoConfigView` と `CreateVideoFileWriter` を同じインスタンスで・設定画面→生成の順に呼ぶか（設定の受け渡し方式がこれに依存しています）
 - 出力後の実容量チェックと、超過時の自動リトライ（`Dispose` 内に実装予定地あり）
 
 ## ビルド手順（Visual Studio / Windows）
 
-前提: YMM4 v4.47.0.0 以降（.NET 10 世代）。公式サンプル集 `manju-summoner/YukkuriMovieMaker4PluginSamples` と同じ手順です。
+前提: YMM4 v4.58.0.0 以降（.NET 11 世代。2026-12-18 に公式配布 DLL でビルド確認）。公式サンプル集 `manju-summoner/YukkuriMovieMaker4PluginSamples` と同じ手順です。
 
 1. このリポジトリを clone する
 2. `Directory.Build.props.sample` をコピーして `Directory.Build.props` に改名し、`YMM4DirPath` を自分の YMM4 インストールフォルダ（末尾 `\` 付き）に書き換える
 3. `src/YMM4TargetSizePlugin/YMM4TargetSizePlugin.csproj` を Visual Studio で開いてビルドする
-   - この時点で `VideoInfo.FPS` 等のプロパティ名が実 DLL と違う場合は、ここでエラーとして出ます（それが確認作業です）
+   - `VideoInfo.FPS` 等は実 DLL で確認済み（すべて int）。ここでエラーが出る場合は SDK バージョンか `YMM4DirPath` を疑う
 4. ビルドが通ると、PostBuild で DLL が `YMM4フォルダ\user\plugin\YMM4TargetSizePlugin\` に自動コピーされます
 
 手動で入れる場合: ビルド済み `YMM4TargetSizePlugin.dll` を `YMM4フォルダ\user\plugin\YMM4TargetSizePlugin\` に置いて YMM4 を再起動してください。読み込まれていれば `設定 → プラグイン → プラグイン一覧` に表示され、動画出力ダイアログで「目標容量出力プラグイン (Target Size)」が選べるはずです。
 
 ## 計算コアの単体テスト
 
-YMM4 が無くても計算だけは確認できます（.NET 8 SDK で可）:
+YMM4 が無くても計算だけは確認できます（.NET 11 SDK）:
 
 ```powershell
 dotnet run --project tests\TargetSizeCalculatorTest

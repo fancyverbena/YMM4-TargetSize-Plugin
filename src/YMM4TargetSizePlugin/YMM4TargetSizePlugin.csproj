@@ -2,8 +2,9 @@
 
   <PropertyGroup>
     <!-- 公式サンプル (YMM4SamplePlugin.csproj) と同じ設定。
-         YMM v4.47.0.0 で .NET 10 に移行したため、この TFM が必要 (サンプル README より)。 -->
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+         現行 YMM4 v4.58.0.0 (2026-12-01) は .NET 11 世代で、参照 DLL も net11.0 のため、この TFM が必要。
+         net10.0 のままでは CS1705 (参照先がより新しい System.Runtime を使用) でビルドできないことを実 DLL で確認済み。 -->
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
@@ -34,8 +35,9 @@
     </Reference>
   </ItemGroup>
 
-  <!-- ビルド後に YMM4 のプラグインフォルダへ dll をコピーする (公式サンプルと同じ) -->
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+  <!-- ビルド後に YMM4 のプラグインフォルダへ dll をコピーする (公式サンプルと同じ)。
+       Windows 専用コマンドのため、Linux 等でのコンパイル確認時は実行しない。 -->
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(OS)' == 'Windows_NT'">
     <Exec Command="mkdir &quot;$(YMM4DirPath)user\plugin\$(ProjectName)&quot; &gt; NUL 2&gt;&amp;1&#xD;&#xA;copy &quot;$(TargetPath)&quot; &quot;$(YMM4DirPath)user\plugin\$(ProjectName)\&quot;" />
   </Target>
 </Project>

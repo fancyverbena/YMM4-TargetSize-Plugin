@@ -11,24 +11,24 @@ YMM4-TargetSize-Plugin の初回テスト手順です。上から順に進めて
 
 ### 0-1. YMM4 のバージョン
 
-- YMM4 を起動して、バージョンが **v4.47.0.0 以降**か確認する
-  （この世代から YMM4 本体が .NET 10 になり、プラグインも .NET 10 で作る必要があるため）
+- YMM4 を起動して、バージョンが **v4.58.0.0 以降**か確認する
+  （現行 YMM4 本体は .NET 11 世代で、プラグインも .NET 11 で作る必要があるため）
 - 古い場合は先に YMM4 をアップデートする
 
-### 0-2. Visual Studio と .NET 10
+### 0-2. Visual Studio と .NET 11
 
 必要なもの:
 
 - Visual Studio（最新版推奨）
   - インストール時にワークロード **「.NET デスクトップ開発」** を入れておくこと
-- .NET 10 SDK
-  - 確認方法: PowerShell で次を実行し、一覧に `10.x` が出れば OK
+- .NET 11 SDK
+  - 確認方法: PowerShell で次を実行し、一覧に `11.x` が出れば OK
 
 ```powershell
 dotnet --list-sdks
 ```
 
-- 出ない場合は https://dotnet.microsoft.com/download から .NET 10 SDK を入れる
+- 出ない場合は https://dotnet.microsoft.com/download から .NET 11 SDK を入れる
   （Visual Studio を最新版に更新すると一緒に入ることもある）
 
 ---
@@ -122,7 +122,7 @@ notepad Directory.Build.props
 |---|---|---|
 | `VideoInfo` に `FPS` / `Hz` / `Width` / `Height` が無い、というエラー | 実 DLL のプロパティ名が想定と違う | エラー全文を Muse に貼る（IntelliSense で候補が出たらそれも）。こちらで直す |
 | 参照が見つからない（DLL が赤い／黄色マーク） | 手順 3 の `YMM4DirPath` が間違っている | パスと末尾 `\` を再確認 |
-| `NETSDK1045`（現在の SDK では net10.0 を対象にできない） | .NET 10 SDK が入っていない | 手順 0-2 に戻って SDK を確認 |
+| `NETSDK1045`（現在の SDK では net11.0 を対象にできない） | .NET 11 SDK が入っていない | 手順 0-2 に戻って SDK を確認 |
 | `Directory.Build.props` が効いていない | ファイル名が `.sample` のまま、または置き場所がリポジトリ直下でない | 手順 3 を再確認 |
 
 **エラーが出たら、直そうとせずまず全文をコピーして Muse に貼ってください。**

@@ -27,10 +27,8 @@ namespace YMM4TargetSizePlugin
         public IVideoFileWriter CreateVideoFileWriter(string path, VideoInfo videoInfo)
         {
             // 設定画面で保持したフレーム数と VideoInfo から長さ(秒)を出す。
-            // TODO(要検証): VideoInfo のプロパティ名 (FPS / Hz / Width / Height) は
-            // .ymmp プロジェクトファイルの JSON キー (FPS, Hz, Width, Height) からは
-            // 確認できるが、C# クラス上の正確な型・プロパティ名は
-            // YMM4 の DLL を参照した IntelliSense で要確認。
+            // VideoInfo のプロパティ名・型は公式 YMM4 v4.58.0.0 の実 DLL で確認済み:
+            // FPS / Hz / Width / Height はすべて int。
             var settings = TargetSizeSettings.Current;
             double fps = videoInfo.FPS;
             double durationSeconds = (fps > 0 && settings.LengthFrames > 0)

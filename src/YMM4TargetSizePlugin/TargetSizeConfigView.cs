@@ -71,7 +71,7 @@ namespace YMM4TargetSizePlugin
 
         private void UpdateEstimate(VideoInfo videoInfo, int lengthFrames)
         {
-            // TODO(要検証): VideoInfo.FPS の型は DLL 参照時に要確認 (ここでは double として使用)。
+            // VideoInfo.FPS は int (公式 YMM4 v4.58.0.0 の実 DLL で確認済み)。
             double fps = videoInfo.FPS;
             double duration = (fps > 0 && lengthFrames > 0) ? lengthFrames / fps : 0;
             var r = TargetSizeCalculator.Calculate(
