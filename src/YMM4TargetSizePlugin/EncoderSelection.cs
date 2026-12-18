@@ -80,23 +80,28 @@ namespace YMM4TargetSizePlugin
         public static string BuildEncoderArguments(string encoder, int kbps)
         {
             int k = Math.Max(10, kbps);
+            // maxrate は平均ビットレートの2倍まで許す。
+            // 実機確認 (2026-12-18): maxrate = 平均と同値だと、静止画中心の
+            // ゆっくり動画ではエンコーダがビットを使い切れず、目標125MBに対して
+            // 実容量86MB (68.8%) と大幅に下振れした。複雑な場面で使える余地を
+            // 残しつつ、平均は -b:v で縛る。超過した場合はリトライで下げる。
+            int maxrate = k * 2;
             return encoder switch
             {
-                // 従来動作: ABR + maxrate/bufsize で上限を縛る
                 "libx264" =>
-                    $"-c:v libx264 -preset medium -b:v {k}k -maxrate {k}k -bufsize {k * 2}k -pix_fmt yuv420p",
+                    $"-c:v libx264 -preset medium -b:v {k}k -maxrate {maxrate}k -bufsize {maxrate * 2}k -pix_fmt yuv420p",
                 // libopenh264: 公式ドキュメントで効くグローバルオプションは b / g / maxrate。
                 // bufsize は効く根拠が無いので付けない。既定の rc_mode は画質モード
                 // (RC_QUALITY_MODE) でビットレートを守らないため、bitrate モードを明示する
                 // (FFmpeg libavcodec/libopenh264enc.c の rc_mode オプションで確認)。
                 "libopenh264" =>
-                    $"-c:v libopenh264 -rc_mode bitrate -b:v {k}k -maxrate {k}k -pix_fmt yuv420p",
+                    $"-c:v libopenh264 -rc_mode bitrate -b:v {k}k -maxrate {maxrate}k -pix_fmt yuv420p",
                 "h264_amf" =>
-                    $"-c:v h264_amf -rc vbr_peak -b:v {k}k -maxrate {k}k -pix_fmt yuv420p",
+                    $"-c:v h264_amf -rc vbr_peak -b:v {k}k -maxrate {maxrate}k -pix_fmt yuv420p",
                 "h264_nvenc" =>
-                    $"-c:v h264_nvenc -preset p5 -rc vbr -b:v {k}k -maxrate {k}k -bufsize {k * 2}k -pix_fmt yuv420p",
+                    $"-c:v h264_nvenc -preset p5 -rc vbr -b:v {k}k -maxrate {maxrate}k -bufsize {maxrate * 2}k -pix_fmt yuv420p",
                 "h264_qsv" =>
-                    $"-c:v h264_qsv -b:v {k}k -maxrate {k}k -bufsize {k * 2}k -pix_fmt yuv420p",
+                    $"-c:v h264_qsv -b:v {k}k -maxrate {maxrate}k -bufsize {maxrate * 2}k -pix_fmt yuv420p",
                 _ => throw new ArgumentOutOfRangeException(
                     nameof(encoder), encoder, "未対応の映像エンコーダです。"),
             };
