@@ -35,13 +35,22 @@ namespace YMM4TargetSizePlugin
                 ? settings.LengthFrames / fps
                 : 0;
 
-            var result = TargetSizeCalculator.Calculate(
-                settings.TargetSizeMB,
-                durationSeconds,
-                settings.AudioBitrateKbps,
-                settings.MarginPercent,
-                videoInfo.Width,
-                videoInfo.Height);
+            var result = settings.Mode == OutputMode.Bitrate
+                ? TargetSizeCalculator.CalculateFromBitrate(
+                    settings.VideoBitrateKbps > 0
+                        ? settings.VideoBitrateKbps
+                        : TargetSizeCalculator.DefaultVideoBitrateKbps(videoInfo.Width, videoInfo.Height),
+                    durationSeconds,
+                    settings.AudioBitrateKbps,
+                    videoInfo.Width,
+                    videoInfo.Height)
+                : TargetSizeCalculator.Calculate(
+                    settings.TargetSizeMB,
+                    durationSeconds,
+                    settings.AudioBitrateKbps,
+                    settings.MarginPercent,
+                    videoInfo.Width,
+                    videoInfo.Height);
 
             return new TargetSizeVideoFileWriter(path, videoInfo, result, settings);
         }

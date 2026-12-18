@@ -247,28 +247,44 @@ namespace YMM4TargetSizePlugin
                 Mux(_videoTempPath, hasAudio ? _audioTempPath : null, _outputPath);
 
                 long actualBytes = new FileInfo(_outputPath).Length;
-                double targetBytes = _calc.TargetSizeMB * TargetSizeCalculator.BytesPerMB;
                 AppendLog($"VideoFrames={_videoFrames} AudioFloatSamples={_audioSamples} " +
                           $"AudioSeconds={_audioSamples / 2.0 / _hz:F2}");
-                AppendLog($"ActualSizeMB={actualBytes / TargetSizeCalculator.BytesPerMB:F2} " +
-                          $"TargetSizeMB={_calc.TargetSizeMB} " +
-                          $"RatioPercent={actualBytes / targetBytes * 100:F1}");
 
-                if (actualBytes > targetBytes * 1.02)
+                if (_calc.Mode == OutputMode.Bitrate)
                 {
-                    // 目標超過: 映像ビットレートを下げて 1 回だけ再エンコードする。
-                    int reducedKbps = Math.Max(10,
-                        (int)(VideoKbps * (targetBytes / actualBytes) * 0.98));
-                    AppendLog($"OvershootRetry: {VideoKbps}k -> {reducedKbps}k");
-                    string retryPath = Path.Combine(_tempDir!, "video_retry.mp4");
-                    RunFfmpegAndWait(
-                        $"-y -i \"{_videoTempPath}\" -an " +
-                        $"{EncoderSelection.BuildEncoderArguments(_videoEncoder!, reducedKbps)} \"{retryPath}\"",
-                        "再エンコード", TimeSpan.FromHours(6));
-                    Mux(retryPath, hasAudio ? _audioTempPath : null, _outputPath);
-                    actualBytes = new FileInfo(_outputPath).Length;
-                    AppendLog($"ActualSizeAfterRetryMB={actualBytes / TargetSizeCalculator.BytesPerMB:F2} " +
+                    // 容量指定なし: 目標が無いので超過リトライはしない。
+                    // 推定容量に対する実容量の割合だけ記録する。
+                    double estimatedBytes = _calc.EstimatedSizeMB * TargetSizeCalculator.BytesPerMB;
+                    AppendLog(estimatedBytes > 0
+                        ? $"ActualSizeMB={actualBytes / TargetSizeCalculator.BytesPerMB:F2} " +
+                          $"EstimatedSizeMB={_calc.EstimatedSizeMB:F2} " +
+                          $"RatioPercent={actualBytes / estimatedBytes * 100:F1}"
+                        : $"ActualSizeMB={actualBytes / TargetSizeCalculator.BytesPerMB:F2} " +
+                          $"EstimatedSizeMB=0 RatioPercent=unknown");
+                }
+                else
+                {
+                    double targetBytes = _calc.TargetSizeMB * TargetSizeCalculator.BytesPerMB;
+                    AppendLog($"ActualSizeMB={actualBytes / TargetSizeCalculator.BytesPerMB:F2} " +
+                              $"TargetSizeMB={_calc.TargetSizeMB} " +
                               $"RatioPercent={actualBytes / targetBytes * 100:F1}");
+
+                    if (actualBytes > targetBytes * 1.02)
+                    {
+                        // 目標超過: 映像ビットレートを下げて 1 回だけ再エンコードする。
+                        int reducedKbps = Math.Max(10,
+                            (int)(VideoKbps * (targetBytes / actualBytes) * 0.98));
+                        AppendLog($"OvershootRetry: {VideoKbps}k -> {reducedKbps}k");
+                        string retryPath = Path.Combine(_tempDir!, "video_retry.mp4");
+                        RunFfmpegAndWait(
+                            $"-y -i \"{_videoTempPath}\" -an " +
+                            $"{EncoderSelection.BuildEncoderArguments(_videoEncoder!, reducedKbps)} \"{retryPath}\"",
+                            "再エンコード", TimeSpan.FromHours(6));
+                        Mux(retryPath, hasAudio ? _audioTempPath : null, _outputPath);
+                        actualBytes = new FileInfo(_outputPath).Length;
+                        AppendLog($"ActualSizeAfterRetryMB={actualBytes / TargetSizeCalculator.BytesPerMB:F2} " +
+                                  $"RatioPercent={actualBytes / targetBytes * 100:F1}");
+                    }
                 }
             }
             finally
@@ -475,6 +491,7 @@ namespace YMM4TargetSizePlugin
                 try
                 {
                     File.WriteAllText(_outputPath + ".targetsize.log",
+                        $"Mode={_calc.Mode}\r\n" +
                         $"TargetSizeMB={_calc.TargetSizeMB}\r\n" +
                         $"DurationSeconds={_calc.DurationSeconds:F2}\r\n" +
                         $"VideoBitrateKbps={_calc.VideoBitrateKbps:F1}\r\n" +

@@ -5,6 +5,11 @@
 // (プロパティエディタ系の属性ベース UI は別プラグイン種別の話で、動画出力設定には使えない可能性が高い)
 // よってここでは WPF コントロールをコードで直接組み立てる方式にする。
 // XAML を使わないので .csproj 側の余計な設定も不要。
+//
+// モードは2つ:
+//   目標容量指定 (既定): 目標容量 (MB) から映像ビットレートを逆算する
+//   ビットレート指定 (容量指定なし): 映像ビットレートを直接指定し、
+//     出力前に推定容量だけを表示する (容量の上限は無い)
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,7 +20,10 @@ namespace YMM4TargetSizePlugin
     public class TargetSizeConfigView : UserControl
     {
         private readonly TargetSizeSettings _settings;
+        private readonly RadioButton _targetModeRadio;
+        private readonly RadioButton _bitrateModeRadio;
         private readonly TextBox _targetSizeBox;
+        private readonly TextBox _videoBitrateBox;
         private readonly TextBox _audioBitrateBox;
         private readonly TextBox _marginBox;
         private readonly TextBlock _estimateText;
@@ -24,28 +32,64 @@ namespace YMM4TargetSizePlugin
         {
             _settings = settings;
 
+            // ビットレート未設定なら解像度に応じた初期値を入れる
+            // (1080p=12000 / 720p=6000 等。詳細は DefaultVideoBitrateKbps)。
+            if (_settings.VideoBitrateKbps <= 0)
+                _settings.VideoBitrateKbps =
+                    TargetSizeCalculator.DefaultVideoBitrateKbps(videoInfo.Width, videoInfo.Height);
+
             var panel = new StackPanel { Margin = new Thickness(8) };
 
             panel.Children.Add(new TextBlock
             {
-                Text = "目標容量に収まるように映像ビットレートを自動計算します。\n" +
-                       "プリセット目安: 10MB=動作テスト / 25MB=Discord無料 / 100MB / 512MB=X",
+                Text = "目標容量に収まるように映像ビットレートを自動計算するか、\n" +
+                       "容量を指定せず映像ビットレートを直接指定して推定容量だけ確認できます。",
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 8)
             });
 
+            _targetModeRadio = new RadioButton
+            {
+                Content = "目標容量指定",
+                GroupName = "OutputMode",
+                IsChecked = _settings.Mode == OutputMode.TargetSize,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            _bitrateModeRadio = new RadioButton
+            {
+                Content = "ビットレート指定（容量指定なし）",
+                GroupName = "OutputMode",
+                IsChecked = _settings.Mode == OutputMode.Bitrate,
+                Margin = new Thickness(0, 2, 0, 6)
+            };
+            panel.Children.Add(_targetModeRadio);
+            panel.Children.Add(_bitrateModeRadio);
+
             _targetSizeBox = AddRow(panel, "目標容量 (MB)", settings.TargetSizeMB.ToString(CultureInfo.InvariantCulture));
+            _videoBitrateBox = AddRow(panel, "映像ビットレート (kbps)", settings.VideoBitrateKbps.ToString(CultureInfo.InvariantCulture));
             _audioBitrateBox = AddRow(panel, "音声ビットレート (kbps)", settings.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture));
             _marginBox = AddRow(panel, "安全マージン (%)", settings.MarginPercent.ToString(CultureInfo.InvariantCulture));
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = "プリセット目安 (目標容量指定): 10MB=動作テスト / 25MB=Discord無料 / 100MB / 512MB=X",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 0)
+            });
 
             _estimateText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
             panel.Children.Add(_estimateText);
 
-            _targetSizeBox.TextChanged += (_, _) => { SyncToSettings(); UpdateEstimate(videoInfo, lengthFrames); };
-            _audioBitrateBox.TextChanged += (_, _) => { SyncToSettings(); UpdateEstimate(videoInfo, lengthFrames); };
-            _marginBox.TextChanged += (_, _) => { SyncToSettings(); UpdateEstimate(videoInfo, lengthFrames); };
+            void Refresh() { SyncToSettings(); UpdateModeEnabled(); UpdateEstimate(videoInfo, lengthFrames); }
+            _targetModeRadio.Checked += (_, _) => Refresh();
+            _bitrateModeRadio.Checked += (_, _) => Refresh();
+            _targetSizeBox.TextChanged += (_, _) => Refresh();
+            _videoBitrateBox.TextChanged += (_, _) => Refresh();
+            _audioBitrateBox.TextChanged += (_, _) => Refresh();
+            _marginBox.TextChanged += (_, _) => Refresh();
 
             Content = panel;
+            UpdateModeEnabled();
             UpdateEstimate(videoInfo, lengthFrames);
         }
 
@@ -61,12 +105,25 @@ namespace YMM4TargetSizePlugin
 
         private void SyncToSettings()
         {
+            _settings.Mode = _bitrateModeRadio.IsChecked == true
+                ? OutputMode.Bitrate
+                : OutputMode.TargetSize;
             if (double.TryParse(_targetSizeBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var target))
                 _settings.TargetSizeMB = target;
+            if (int.TryParse(_videoBitrateBox.Text, out var video))
+                _settings.VideoBitrateKbps = video;
             if (int.TryParse(_audioBitrateBox.Text, out var audio))
                 _settings.AudioBitrateKbps = audio;
             if (double.TryParse(_marginBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var margin))
                 _settings.MarginPercent = margin;
+        }
+
+        private void UpdateModeEnabled()
+        {
+            bool bitrateMode = _settings.Mode == OutputMode.Bitrate;
+            _targetSizeBox.IsEnabled = !bitrateMode;
+            _marginBox.IsEnabled = !bitrateMode;
+            _videoBitrateBox.IsEnabled = bitrateMode;
         }
 
         private void UpdateEstimate(VideoInfo videoInfo, int lengthFrames)
@@ -74,14 +131,27 @@ namespace YMM4TargetSizePlugin
             // VideoInfo.FPS は int (公式 YMM4 v4.58.0.0 の実 DLL で確認済み)。
             double fps = videoInfo.FPS;
             double duration = (fps > 0 && lengthFrames > 0) ? lengthFrames / fps : 0;
-            var r = TargetSizeCalculator.Calculate(
+
+            if (_settings.Mode == OutputMode.Bitrate)
+            {
+                var r = TargetSizeCalculator.CalculateFromBitrate(
+                    _settings.VideoBitrateKbps, duration, _settings.AudioBitrateKbps,
+                    videoInfo.Width, videoInfo.Height);
+                _estimateText.Text = duration <= 0
+                    ? r.Message
+                    : $"長さ: {duration:F1} 秒 / 推定容量: {r.EstimatedSizeMB:F1} MB " +
+                      $"(映像 {r.VideoBitrateKbps:F0} kbps + 音声 {r.AudioBitrateKbps} kbps)\n{r.Message}";
+                return;
+            }
+
+            var t = TargetSizeCalculator.Calculate(
                 _settings.TargetSizeMB, duration, _settings.AudioBitrateKbps,
                 _settings.MarginPercent, videoInfo.Width, videoInfo.Height);
 
             _estimateText.Text = duration <= 0
                 ? "動画の長さが取得できなかったため、推定容量を表示できません。"
-                : $"長さ: {duration:F1} 秒 / 推定容量: {r.EstimatedSizeMB:F1} MB " +
-                  $"(映像 {r.VideoBitrateKbps:F0} kbps + 音声 {r.AudioBitrateKbps} kbps)\n{r.Message}";
+                : $"長さ: {duration:F1} 秒 / 推定容量: {t.EstimatedSizeMB:F1} MB " +
+                  $"(映像 {t.VideoBitrateKbps:F0} kbps + 音声 {t.AudioBitrateKbps} kbps)\n{t.Message}";
         }
     }
 }

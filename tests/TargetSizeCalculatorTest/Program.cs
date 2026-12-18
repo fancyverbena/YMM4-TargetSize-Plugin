@@ -30,6 +30,55 @@ Run(1, 600, 320, 3, 1920, 1080, "600s / 1MB / audio 320kbps (Impossibleケース
 double est = TargetSizeCalculator.EstimateSizeMB(8128, 600);
 Console.WriteLine($"--- EstimateSizeMB(8128kbps, 600s) = {est:F2} MB");
 
+// ---- ビットレート指定モード (容量指定なし) のチェック ----
+void Check(bool condition, string label)
+{
+    Console.WriteLine($"  {(condition ? "OK" : "FAIL")}: {label}");
+    if (!condition) Environment.ExitCode = 1;
+}
+
+// 8000+128 kbps, 600s -> 8128*1000*600/8/1048576 = 581.36 MB
+var br = TargetSizeCalculator.CalculateFromBitrate(8000, 600, 128, 1920, 1080);
+Console.WriteLine("--- CalculateFromBitrate(8000kbps, 600s, audio 128kbps, 1080p)");
+Console.WriteLine($"  mode={br.Mode} video={br.VideoBitrateKbps:F0} total={br.TotalBitrateKbps:F0} estim={br.EstimatedSizeMB:F2} MB warn={br.Warning}");
+Check(br.Mode == OutputMode.Bitrate, "mode is Bitrate");
+Check(Math.Abs(br.EstimatedSizeMB - 581.36) < 0.01, $"estimated 581.36 MB (got {br.EstimatedSizeMB:F2})");
+Check(br.TargetSizeMB == 0, "no target size");
+Check(br.Warning == QualityWarning.None, "8000kbps at 1080p is sufficient");
+
+// 往復整合: 目標100MB/600s の逆算ビットレートをそのまま指定すると推定は約97MB (マージン3%分)
+var target = TargetSizeCalculator.Calculate(100, 600, 128, 3, 1920, 1080);
+var roundTrip = TargetSizeCalculator.CalculateFromBitrate(target.VideoBitrateKbps, 600, 128, 1920, 1080);
+Console.WriteLine($"--- Round-trip: target 100MB -> video {target.VideoBitrateKbps:F1}kbps -> estimate {roundTrip.EstimatedSizeMB:F2} MB");
+Check(Math.Abs(roundTrip.EstimatedSizeMB - target.EstimatedSizeMB) < 0.01,
+    "round-trip estimate matches target-mode estimate");
+Check(Math.Abs(roundTrip.EstimatedSizeMB - 97.0) < 0.1, "round-trip estimate approx 97 MB");
+
+// 低ビットレート警告の再利用
+var lowBr = TargetSizeCalculator.CalculateFromBitrate(1000, 600, 128, 1920, 1080);
+Console.WriteLine($"--- CalculateFromBitrate(1000kbps, 1080p) warn={lowBr.Warning} suggested={lowBr.SuggestedHeight} msg={lowBr.Message}");
+Check(lowBr.Warning == QualityWarning.Severe && lowBr.SuggestedHeight == 720,
+    "1000kbps at 1080p warns Severe, suggests 720p");
+
+// 不正値
+var badBr = TargetSizeCalculator.CalculateFromBitrate(0, 600, 128, 1920, 1080);
+Check(badBr.Warning == QualityWarning.Impossible, "video 0kbps is Impossible");
+
+// 長さ不明でもエンコード可 (推定だけ出ない)
+var noDur = TargetSizeCalculator.CalculateFromBitrate(8000, 0, 128, 1920, 1080);
+Check(noDur.Warning != QualityWarning.Impossible && noDur.EstimatedSizeMB == 0,
+    "unknown duration still encodable, estimate 0");
+
+// 解像度別初期値
+Console.WriteLine($"--- DefaultVideoBitrateKbps: 4K={TargetSizeCalculator.DefaultVideoBitrateKbps(3840, 2160)} " +
+                  $"1080p={TargetSizeCalculator.DefaultVideoBitrateKbps(1920, 1080)} " +
+                  $"720p={TargetSizeCalculator.DefaultVideoBitrateKbps(1280, 720)} " +
+                  $"480p={TargetSizeCalculator.DefaultVideoBitrateKbps(854, 480)} " +
+                  $"unknown={TargetSizeCalculator.DefaultVideoBitrateKbps(0, 0)}");
+Check(TargetSizeCalculator.DefaultVideoBitrateKbps(1920, 1080) == 12000, "1080p default 12000");
+Check(TargetSizeCalculator.DefaultVideoBitrateKbps(1280, 720) == 6000, "720p default 6000");
+Check(TargetSizeCalculator.DefaultVideoBitrateKbps(0, 0) == 8000, "unknown default 8000");
+
 // ---- エンコーダ選択のチェック ----
 void CheckEncoder(string label, string encodersOutput, string? expected)
 {

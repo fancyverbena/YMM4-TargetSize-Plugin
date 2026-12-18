@@ -15,8 +15,18 @@ namespace YMM4TargetSizePlugin
         /// <summary>プロセス内で共有される現在の設定。</summary>
         public static TargetSizeSettings Current { get; } = new TargetSizeSettings();
 
+        /// <summary>出力モード。既定は目標容量指定。</summary>
+        public OutputMode Mode { get; set; } = OutputMode.TargetSize;
+
         /// <summary>目標容量 (MB)。プリセット例: 10 (テスト) / 25 (Discord無料) / 100 / 512 (X)</summary>
         public double TargetSizeMB { get; set; } = 100;
+
+        /// <summary>
+        /// ビットレート指定モードの映像ビットレート (kbps)。
+        /// 0 = 未設定。設定画面が解像度に応じた初期値
+        /// (TargetSizeCalculator.DefaultVideoBitrateKbps) で埋める。
+        /// </summary>
+        public int VideoBitrateKbps { get; set; } = 0;
 
         /// <summary>音声ビットレート (kbps)</summary>
         public int AudioBitrateKbps { get; set; } = 128;

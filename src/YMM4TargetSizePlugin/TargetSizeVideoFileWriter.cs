@@ -33,7 +33,7 @@ namespace YMM4TargetSizePlugin
             if (calc.Warning == QualityWarning.Impossible)
             {
                 throw new InvalidOperationException(
-                    "目標容量に収まるビットレートを計算できませんでした: " + calc.Message);
+                    "出力ビットレートを計算できませんでした: " + calc.Message);
             }
             // VideoInfo.FPS / Hz は int (公式 YMM4 v4.58.0.0 の実 DLL で確認済み)。
             _encoder = new FfmpegEncoder(path, settings, calc,

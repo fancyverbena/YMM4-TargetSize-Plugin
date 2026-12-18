@@ -3,6 +3,13 @@
 // YMM4 の DLL には一切依存しないので、単体でテストできる。
 namespace YMM4TargetSizePlugin
 {
+    /// <summary>出力モード。目標容量指定 (既定) か、容量指定なしのビットレート指定か。</summary>
+    public enum OutputMode
+    {
+        TargetSize = 0, // 目標容量 (MB) から映像ビットレートを逆算する
+        Bitrate = 1     // 映像ビットレートを直接指定し、推定容量だけ表示する
+    }
+
     public enum QualityWarning
     {
         None = 0,      // 十分なビットレート
@@ -14,6 +21,8 @@ namespace YMM4TargetSizePlugin
 
     public sealed class TargetSizeResult
     {
+        public OutputMode Mode { get; init; } = OutputMode.TargetSize;
+        /// <summary>目標容量 (MB)。ビットレート指定モードでは 0 (目標なし)。</summary>
         public double TargetSizeMB { get; init; }
         public double DurationSeconds { get; init; }
         public int AudioBitrateKbps { get; init; }
@@ -107,6 +116,78 @@ namespace YMM4TargetSizePlugin
         {
             if (totalBitrateKbps <= 0 || durationSeconds <= 0) return 0;
             return totalBitrateKbps * 1000.0 * durationSeconds / 8.0 / BytesPerMB;
+        }
+
+        /// <summary>
+        /// ビットレート指定モード (容量指定なし) の計算。
+        /// 指定された映像ビットレートをそのまま使い、推定容量
+        /// (映像+音声)kbps × 秒数 ÷ 8 を返す。目標容量は無いので
+        /// 超過リトライの対象にはならない。
+        /// 動画の長さが不明 (durationSeconds &lt;= 0) でもエンコード自体は可能なので
+        /// Impossible にはせず、推定容量 0 として返す。
+        /// </summary>
+        public static TargetSizeResult CalculateFromBitrate(
+            double videoBitrateKbps,
+            double durationSeconds,
+            int audioBitrateKbps,
+            int width,
+            int height)
+        {
+            if (videoBitrateKbps <= 0)
+            {
+                return new TargetSizeResult
+                {
+                    Mode = OutputMode.Bitrate,
+                    DurationSeconds = durationSeconds,
+                    AudioBitrateKbps = audioBitrateKbps,
+                    VideoBitrateKbps = videoBitrateKbps,
+                    Warning = QualityWarning.Impossible,
+                    Message = "映像ビットレートが 0 以下です。"
+                };
+            }
+            if (audioBitrateKbps < 0) audioBitrateKbps = 0;
+
+            var (warning, suggestedHeight) = EvaluateQuality(videoBitrateKbps, width, height);
+            string message = warning switch
+            {
+                QualityWarning.None => "十分なビットレートです。",
+                QualityWarning.Low => "ややビットレート不足です。動きの多い場面で画質が落ちる可能性があります。",
+                QualityWarning.High => "ビットレート不足です。ぼやけが目立つ可能性があります。",
+                QualityWarning.Severe => $"ビットレートが深刻に不足しています。{suggestedHeight}p へのダウンスケールを推奨します。",
+                _ => ""
+            };
+            if (durationSeconds <= 0)
+                message = "動画の長さが取得できなかったため、推定容量を表示できません。" +
+                          (message.Length > 0 ? " " + message : "");
+
+            return new TargetSizeResult
+            {
+                Mode = OutputMode.Bitrate,
+                TargetSizeMB = 0,
+                DurationSeconds = durationSeconds,
+                AudioBitrateKbps = audioBitrateKbps,
+                MarginPercent = 0,
+                TotalBitrateKbps = videoBitrateKbps + audioBitrateKbps,
+                VideoBitrateKbps = videoBitrateKbps,
+                EstimatedSizeMB = EstimateSizeMB(videoBitrateKbps + audioBitrateKbps, durationSeconds),
+                Warning = warning,
+                SuggestedHeight = suggestedHeight,
+                Message = message
+            };
+        }
+
+        /// <summary>
+        /// ビットレート指定モードの映像ビットレート初期値 (kbps)。
+        /// 高さ基準: 1080p超=20000 / 1080p=12000 / 720p=6000 / それ未満=4000。
+        /// 解像度不明 (height &lt;= 0) のときは 8000。
+        /// </summary>
+        public static int DefaultVideoBitrateKbps(int width, int height)
+        {
+            if (height <= 0) return 8000;
+            if (height > 1080) return 20000;
+            if (height >= 1080) return 12000;
+            if (height >= 720) return 6000;
+            return 4000;
         }
 
         /// <summary>
