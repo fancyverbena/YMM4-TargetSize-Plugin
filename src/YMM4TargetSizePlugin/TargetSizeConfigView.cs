@@ -67,6 +67,13 @@ namespace YMM4TargetSizePlugin
 
             _targetSizeBox = AddRow(panel, "目標容量 (MB)", settings.TargetSizeMB.ToString(CultureInfo.InvariantCulture));
             _videoBitrateBox = AddRow(panel, "映像ビットレート (kbps)", settings.VideoBitrateKbps.ToString(CultureInfo.InvariantCulture));
+            panel.Children.Add(new TextBlock
+            {
+                // 容量計算ツール (SizeEstimatorToolView) と同じ文言
+                Text = SizeEstimatorToolView.RecommendedBitrateHint,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(180, 0, 0, 2)
+            });
             _audioBitrateBox = AddRow(panel, "音声ビットレート (kbps)", settings.AudioBitrateKbps.ToString(CultureInfo.InvariantCulture));
             _marginBox = AddRow(panel, "安全マージン (%)", settings.MarginPercent.ToString(CultureInfo.InvariantCulture));
 
