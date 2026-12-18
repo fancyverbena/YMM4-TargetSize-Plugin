@@ -14,6 +14,7 @@ namespace YMM4TargetSizePlugin
     internal class TargetSizeVideoFileWriter : IVideoFileWriter
     {
         private readonly FfmpegEncoder _encoder;
+        private readonly object _startLock = new();
         private bool _started;
         private bool _disposed;
 
@@ -41,9 +42,13 @@ namespace YMM4TargetSizePlugin
 
         private void EnsureStarted()
         {
-            if (_started) return;
-            _started = true;
-            _encoder.Start(); // 現時点では TODO スタブ: ログを書いて NotImplementedException を投げる
+            // WriteVideo / WriteAudio は別スレッドから並行に呼ばれるため、開始処理を直列化する。
+            lock (_startLock)
+            {
+                if (_started) return;
+                _encoder.Start();
+                _started = true;
+            }
         }
 
         public void WriteAudio(float[] samples)
@@ -68,8 +73,7 @@ namespace YMM4TargetSizePlugin
             _disposed = true;
             if (_started)
             {
-                // TODO: ここで実ファイル容量を測り、目標を超過していたら
-                // マージンを増やして再計算する「超過時リトライ」を実装する予定。
+                // Finish 内で多重化・実容量チェック・超過時リトライまで行う。
                 _encoder.Finish();
             }
         }
