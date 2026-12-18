@@ -1,94 +1,90 @@
-# YMM4 Target Size Plugin（目標容量出力プラグイン）
+# 目標容量出力プラグイン (Target Size) for YMM4
 
-ゆっくりMovieMaker4（YMM4）で、**出力前に推定容量を表示**し、**目標容量を指定すると収まるように映像ビットレートを自動計算する**動画出力プラグインの試作です。
+ゆっくりMovieMaker4（YMM4）で、**目標容量（MB）を指定して動画を出力できる**動画出力プラグインです。
+「Discordに貼れる25MB以下にしたい」「Xに上げられる512MB以内に収めたい」といったときに、
+ビットレートを手計算しなくても、目標容量を入れるだけで収まるように映像ビットレートを自動計算します。
+出力前には推定容量と映像ビットレートがその場で表示されます。
 
-GitHub トピック: `ymm4-plugin`, `ymm4-video-writer`
+作者: fancyverbena ／ ライセンス: MIT License
 
-## できること（設計）
+## 特徴
 
-- 出力設定画面で目標容量（MB）を入力すると、動画の長さから推定容量と映像ビットレートをその場で表示
-- 計算式: `映像kbps = (目標MB × 8 × (1 - マージン%) ÷ 秒数) − 音声kbps`
-  - 1 MB = 1,048,576 bytes（Windows エクスプローラー表示）として計算
-  - 既定値: 音声 128 kbps / 安全マージン 3%
-- ビットレートが解像度に対して不足している場合は警告し、ダウンスケール（1080p→720p 等）を提案
-- プリセット目安: 10MB=動作テスト / 25MB=Discord無料枠 / 100MB / 512MB=X
+- **目標容量を指定するだけ** — 動画の長さから映像ビットレートを逆算してエンコードします
+- **出力前に推定容量を表示** — 設定画面で目標容量を変えると、推定容量と映像ビットレートがその場で更新されます
+- **画質不足の警告** — ビットレートが解像度に対して不足している場合は警告し、ダウンスケール（1080p→720p等）を提案します
+- **超過時の自動リトライ** — 実容量が目標を2%超えて超過したら、映像ビットレートを下げて1回だけ自動で再エンコードします
+- **ffmpegを自動選択** — 使えるH.264エンコーダを調べて libx264 > libopenh264 > h264_amf > h264_nvenc > h264_qsv の順で選びます。YMM4同梱のffmpegでもそのまま動きます（下記参照）
 
-## 現在のステータス（正直なところ）
+## インストール
 
-| 部分 | 状態 |
-|---|---|
-| 計算コア `TargetSizeCalculator` | ✅ 実装済み・単体テスト実行済み（下記参照） |
-| プラグインの骨格（`IVideoFileWriterPlugin` / `IVideoFileWriter`） | ✅ 公式サンプル通りに実装。2026-12-18 に公式 YMM4 v4.58.0.0 の実 DLL（net11.0）に対してビルド成功（0 警告・0 エラー）。同日、Windows 実機（YMM4 v4.58.0.0）で読み込み・プラグイン一覧表示・出力ダイアログでの選択・設定画面（目標 125MB）まで確認済み |
-| 設定画面（WPF をコードで構築） | ✅ 実装済み（表示・推定計算まで、実機確認済み） |
-| 実際のエンコード（ffmpeg へフレームを流す処理） | ✅ 実装済み（2026-12-18）。映像（H.264）と音声（AAC）を別々の ffmpeg プロセスで受け、最後に `-c copy` で多重化。映像エンコーダは ffmpeg の `-encoders` を調べて libx264 > libopenh264 > h264_amf > h264_nvenc > h264_qsv の順で自動選択する（YMM4 同梱 ffmpeg には libx264 が無く libopenh264 が使われる。2026-12-18 実機で判明）。実容量が目標を 2% 超えて超過したら映像ビットレートを下げて 1 回だけ再エンコード。Linux 上のシミュレーション（640x360/30fps/10秒、目標 2MB、libx264 経路）で実容量 1.93MB（目標の 96.5%）の mp4 生成を確認済み。libopenh264 経路は Linux 側 ffmpeg に無いため未実行で、実機確認待ち。**YMM4 実機での完走は未確認** |
+### 方法1: .ymme ファイル（推奨）
 
-### 入力形式の根拠
+1. 配布ページから `YMM4TargetSizePlugin-v1.0.0.ymme` をダウンロードする
+2. ダブルクリックすると YMM4 のプラグインインストーラーが開くので、指示に従ってインストールする
+3. YMM4を再起動し、`設定 → プラグイン → プラグイン一覧` に「目標容量出力プラグイン (Target Size)」が表示されれば完了
 
-- 映像: 標準 Writer へ渡されるのは BGRA8（プリマルチプライ済み）で BT.709 SDR として処理するのが標準経路
-  （sola5866/YMM4ColorManagementPlugin のドキュメントより）。ストライドの有無は未確認のため、
-  初回フレーム長で判定し（`Width*Height*4` / ストライド付き / `Width*Height*3`）、ログに記録します。
-- 音声: 左右交互（L/R インターリーブ）の float、サンプルレートは `VideoInfo.Hz`
-  （同ドキュメント、および Megria-Scarlet/WaveOutput の実装より）。
+### 方法2: 手動配置
 
-### ffmpeg.exe について
+1. `YMM4TargetSizePlugin-v1.0.0.zip` を展開する
+2. 中の `YMM4TargetSizePlugin` フォルダごと、YMM4フォルダの `user\plugin\` の下に置く
+   （`YMM4フォルダ\user\plugin\YMM4TargetSizePlugin\YMM4TargetSizePlugin.dll` になる形）
+3. YMM4を再起動する
 
-候補を次の順で集めます: 設定で指定したパス（あればそれだけ）→ プラグインフォルダ → YMM4 インストールフォルダ以下 → PATH。
-各候補の使えるエンコーダを調べ、最も優先度の高い H.264 エンコーダを持つ ffmpeg を使います
-（YMM4 同梱 ffmpeg は `--disable-libx264` ビルドのため、通常は libopenh264 が選ばれます。
-libx264 入りの ffmpeg.exe をプラグインフォルダか PATH に置けばそちらが優先されます）。
-選ばれたエンコーダは `.targetsize.log` の `VideoEncoder=` 行に記録されます。
-ffmpeg 自体が見つからない場合や、使えるエンコーダが無い場合は、置き場所を案内するエラーを出します。
+## 使い方
 
-### その他の未確認事項（TODO）
+1. プロジェクトを開き、通常の動画出力を開く
+2. 出力形式／ライターの選択肢から **「目標容量出力プラグイン (Target Size)」** を選ぶ
+3. 設定画面で **目標容量（MB）** を入力する
+   - プリセット目安: **25MB = Discord無料枠** ／ 100MB ／ **512MB = X（旧Twitter）**
+   - 音声ビットレート（既定128kbps）と安全マージン（既定3%）も変更できます
+4. 推定容量と映像ビットレートを確認して出力を開始する
 
-- YMM4 実機でエンコードが最後まで完走し、色・上下・音声が正しいか（次回テストで確認）
-- 実ファイル容量が目標以下に収まるか（超過時リトライの挙動含む）
+計算式: `映像kbps = (目標MB × 8 × (1 - マージン%) ÷ 秒数) − 音声kbps`
+（1 MB = 1,048,576 bytes、Windowsエクスプローラー表示基準）
 
-## ビルド手順（Visual Studio / Windows）
+## 動作環境
 
-前提: YMM4 v4.58.0.0 以降（.NET 11 世代。2026-12-18 に公式配布 DLL でビルド確認）。公式サンプル集 `manju-summoner/YukkuriMovieMaker4PluginSamples` と同じ手順です。
+- **YMM4 v4.58.0.0 以降**（.NET 11世代）。それより古いYMM4では読み込めません
+- **ffmpeg**
+  - YMM4同梱のffmpeg（`Resources\bin\x64\ffmpeg\ffmpeg.exe`）でも動作します。
+    ただし同梱版には libx264 が入っていないため、その場合は libopenh264 でエンコードされます
+  - **画質・容量の追従を良くしたい場合は、libx264入りのffmpeg.exeをプラグインフォルダに置くか、
+    PATHの通った場所に入れてください**（例: Gyan氏のfull buildなど）。自動でそちらが優先されます
+  - ffmpegの探索順: 設定で指定したパス → プラグインフォルダ → YMM4インストールフォルダ以下 → PATH
 
-1. このリポジトリを clone する
-2. `Directory.Build.props.sample` をコピーして `Directory.Build.props` に改名し、`YMM4DirPath` を自分の YMM4 インストールフォルダ（末尾 `\` 付き）に書き換える
-3. `src/YMM4TargetSizePlugin/YMM4TargetSizePlugin.csproj` を Visual Studio で開いてビルドする
-   - `VideoInfo.FPS` 等は実 DLL で確認済み（すべて int）。ここでエラーが出る場合は SDK バージョンか `YMM4DirPath` を疑う
-4. ビルドが通ると、PostBuild で DLL が `YMM4フォルダ\user\plugin\YMM4TargetSizePlugin\` に自動コピーされます
+## 容量の合わり方について（正直な注意）
 
-手動で入れる場合: ビルド済み `YMM4TargetSizePlugin.dll` を `YMM4フォルダ\user\plugin\YMM4TargetSizePlugin\` に置いて YMM4 を再起動してください。読み込まれていれば `設定 → プラグイン → プラグイン一覧` に表示され、動画出力ダイアログで「目標容量出力プラグイン (Target Size)」が選べるはずです。
+- エンコードは1パス（ABR）です。**静止画中心の動画など、内容によっては実容量が目標よりかなり小さくなることがあります**
+  （例: 目標125MBで実容量86MB）。これは画質が足りている分ビットを使わなかった結果で、壊れているわけではありません。
+  逆に言えば、その場合は目標容量をもう少し小さくしても画質がほぼ変わらないことがあります
+- 目標を2%超えて超過した場合は、自動でビットレートを下げて1回だけ再エンコードします。
+  それでも僅かに超える可能性はゼロではないため、絶対に超えてはいけない場合は目標を少し小さめ（例: 25MB制限なら24MB）に設定してください
+- 出力のたびに、出力先へ `<出力ファイル>.mp4.targetsize.log` が書かれます。
+  目標容量・推定容量・実容量（`ActualSizeMB` / `RatioPercent`）・使われたエンコーダ（`VideoEncoder=`）などが記録されます
 
-## 計算コアの単体テスト
+## トラブルシューティング
 
-YMM4 が無くても計算だけは確認できます（.NET 11 SDK）:
+- **プラグイン一覧に出てこない**
+  - YMM4のバージョンが v4.58.0.0 以降か確認してください
+  - 手動配置の場合はフォルダ構成（`user\plugin\YMM4TargetSizePlugin\YMM4TargetSizePlugin.dll`）を確認し、YMM4を再起動してください
+- **「ffmpeg.exe が見つかりません」と出る**
+  - libx264入りのffmpeg.exeをプラグインフォルダ（DLLと同じ場所）に置いて再試行してください
+- **出力に失敗する／容量が合わない**
+  - 出力先の `<出力ファイル>.mp4.targetsize.log` の中身を確認してください。
+    問題を報告するときはこのログと、YMM4のバージョンを添えてもらえると助かります
 
-```powershell
-dotnet run --project tests\TargetSizeCalculatorTest
-```
+## 開発者向け
 
-実行例（実測）:
-
-```
---- 600s / 100MB / 128kbps (10分, Discord等)
-  total : 1356.2 kbps
-  video : 1228.2 kbps
-  estim : 97.00 MB (target 100 MB, fits=True)
-  warn  : Severe suggestedHeight=720
---- 1800s / 512MB / 192kbps (30分, X等)
-  video : 2122.5 kbps
-  estim : 496.64 MB (target 512 MB, fits=True)
-```
-
-## ユーザーテストチェックリスト
-
-1. [ ] Visual Studio でビルドが通るか（`VideoInfo` のプロパティ名エラーの有無）
-2. [ ] YMM4 のプラグイン一覧に表示されるか
-3. [ ] 動画出力ダイアログでこのプラグインを選べるか
-4. [ ] 短いプロジェクト（1分程度）で設定画面が開き、目標容量 10MB を入力すると推定容量が表示されるか
-5. [ ] 推定表示の映像ビットレートが手計算（上記の計算式）と合っているか
-6. [x] 出力を開始するとプラグインが実際に呼ばれること（2026-12-18 実機確認済み。当時はスタブ例外で確認）
-7. [ ] エンコードが完走して mp4 が出来るか。色・上下・音声（左右・音程）が正しいか
-8. [ ] 実ファイル容量が目標以下か。出力先の `<出力ファイル>.mp4.targetsize.log` に
-       `ActualSizeMB` / `RatioPercent` / `FirstFrameBytes` が記録されているか
+- 計算コア `TargetSizeCalculator` はYMM4非依存で、単体テストがあります:
+  `dotnet run --project tests\TargetSizeCalculatorTest`（.NET 11 SDK）
+- プラグイン本体のビルド: `Directory.Build.props.sample` を `Directory.Build.props` にコピーして
+  `YMM4DirPath` を自分のYMM4インストールフォルダ（末尾 `\` 付き）に書き換え、
+  `src/YMM4TargetSizePlugin/YMM4TargetSizePlugin.csproj` をVisual Studioでビルド
+- 入力形式: 映像はBGRA8（ストライドなし、実機でフレーム長 = 幅×高さ×4 を確認済み）、
+  音声はステレオ・インターリーブfloat（サンプルレート = `VideoInfo.Hz`）
+- 動作確認: 2026-12-18、YMM4 v4.58.0.0 実機で目標125MBの出力完走を確認
 
 ## ライセンス
 
-MIT License
+MIT License（Copyright (c) 2026 fancyverbena）
+本プラグインの使用は自己責任でお願いします。使用によって生じた損害について作者は責任を負いません。
