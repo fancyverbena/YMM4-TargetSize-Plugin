@@ -34,7 +34,14 @@ namespace YMM4TargetSizePlugin
         /// <summary>コンテナ多重化などの誤差を吸収するマージン (%)</summary>
         public double MarginPercent { get; set; } = 3;
 
-        /// <summary>ffmpeg.exe のパス。空なら PATH から探す想定 (TODO: エンコーダ実装時に確定)。</summary>
+        /// <summary>
+        /// 映像エンコーダの選択モード。既定は自動 (画質優先)。
+        /// GPU優先にすると NVENC / AMF / QSV を先に試し、使えなければ
+        /// ソフトウェアエンコーダへ自動でフォールバックする。
+        /// </summary>
+        public EncoderPreference EncoderPreference { get; set; } = EncoderPreference.Auto;
+
+        /// <summary>ffmpeg.exe のパス。空なら候補を自動探索する。</summary>
         public string FfmpegPath { get; set; } = "";
 
         // ---- GetVideoConfigView から CreateVideoFileWriter へ渡す動画情報 ----

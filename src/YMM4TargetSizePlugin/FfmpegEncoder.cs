@@ -32,8 +32,19 @@
 //   --disable-libx264 でビルドされており libx264 が使えない
 //   (libopenh264 / h264_amf 等は入っている)。
 //   そのため ffmpeg の候補ごとに -encoders を調べて、
-//   EncoderSelection の優先順位 (libx264 > libopenh264 > h264_amf >
-//   h264_nvenc > h264_qsv) で最も良い組み合わせを選ぶ。
+//   EncoderSelection の選択モード (自動=画質優先 / GPU優先=高速 /
+//   ソフトウェアのみ) の優先順位で最も良い組み合わせを選ぶ。
+//
+// GPUエンコーダの事前テスト (v1.2.0):
+//   -encoders に載っていることは「そのPCで実際に動く」保証にならない
+//   (NVIDIA GPU の無いPCでも h264_nvenc は一覧に出るが実行時に失敗する)。
+//   フレームは YMM4 から生ストリームで届き再生できないため、失敗してから
+//   やり直すことはできない。そこでフレームを受け取る前に、ハードウェア
+//   エンコーダ候補へ小さなテストエンコード (testsrc 320x240・10フレーム)
+//   を実行し、実際に成功したものだけを候補にする。結果は
+//   ffmpegパス+エンコーダ単位でセッション内キャッシュする。
+//   GPUが使えなければソフトウェアエンコーダへ自動フォールバックし、
+//   出力自体は失敗させない。
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
@@ -57,6 +68,9 @@ namespace YMM4TargetSizePlugin
 
         // ffmpeg パス -> 利用可能エンコーダ名の集合 (出力のたびに調べ直さない)
         private static readonly ConcurrentDictionary<string, HashSet<string>> EncoderCache = new();
+
+        // "ffmpegパス\nエンコーダ名" -> 事前テスト結果 (true=実際にエンコードできた)
+        private static readonly ConcurrentDictionary<string, bool> GpuProbeCache = new();
 
         private string? _ffmpegPath;
         private string? _videoEncoder;
@@ -99,31 +113,62 @@ namespace YMM4TargetSizePlugin
                     "(2) YMM4 のインストールフォルダ以下, (3) PATH の通ったフォルダ。" +
                     "YMM4 本体の FFmpeg 出力機能を一度使うと YMM4 フォルダ以下にダウンロードされる場合があります。");
             }
-            // 候補ごとに使えるエンコーダを調べ、優先順位が最も良い組み合わせを選ぶ。
-            // (例: YMM4同梱ffmpegはlibx264無しだが、PATH側にlibx264入りがあればそちらを使う)
+            // 候補ごとに使えるエンコーダを調べ、選択モードの優先順位で
+            // (ffmpegパス, エンコーダ) の組み合わせを順位付けする。
+            // (例: 自動モードでは YMM4同梱ffmpegはlibx264無しだが、
+            //  PATH側にlibx264入りがあればそちらを使う)
+            var preference = _settings.EncoderPreference;
+            AppendLog($"EncoderPreference={preference}");
+            var options = new List<(int Rank, int CandidateIndex, string Path, string Encoder)>();
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                var available = ProbeEncoders(candidates[i]);
+                foreach (string encoder in EncoderSelection.PreferenceOrder(preference))
+                {
+                    if (available.Contains(encoder))
+                        options.Add((EncoderSelection.PreferenceRank(encoder, preference),
+                                     i, candidates[i], encoder));
+                }
+            }
+            options.Sort((a, b) => a.Rank != b.Rank
+                ? a.Rank.CompareTo(b.Rank)
+                : a.CandidateIndex.CompareTo(b.CandidateIndex));
+
+            // 優先順に試す。ハードウェアエンコーダは事前テストに合格したものだけ採用し、
+            // 失敗したら次の候補へフォールバックする (出力自体は失敗させない)。
             string? bestPath = null;
             string? bestEncoder = null;
-            int bestRank = int.MaxValue;
-            foreach (string candidate in candidates)
+            bool gpuAttempted = false;
+            foreach (var option in options)
             {
-                string? encoder = EncoderSelection.ChooseEncoder(ProbeEncoders(candidate));
-                if (encoder == null) continue;
-                int rank = EncoderSelection.PreferenceRank(encoder);
-                if (rank < bestRank)
+                if (EncoderSelection.IsHardwareEncoder(option.Encoder))
                 {
-                    bestRank = rank;
-                    bestPath = candidate;
-                    bestEncoder = encoder;
-                    if (rank == 0) break; // libx264 が見つかればそれ以上探さない
+                    gpuAttempted = true;
+                    if (!VerifyHardwareEncoder(option.Path, option.Encoder))
+                        continue;
                 }
+                bestPath = option.Path;
+                bestEncoder = option.Encoder;
+                break;
             }
             if (bestPath == null || bestEncoder == null)
             {
                 throw new InvalidOperationException(
                     "使える H.264 エンコーダ (libx264 / libopenh264 / h264_amf / h264_nvenc / h264_qsv) " +
                     "を持つ ffmpeg が見つかりませんでした。" +
+                    (preference == EncoderPreference.SoftwareOnly
+                        ? "エンコーダ選択が「ソフトウェアのみ」のため GPU エンコーダは試していません。" +
+                          "「自動」または「GPU優先」に変えるか、"
+                        : "") +
                     "libx264 入りの ffmpeg.exe をこのプラグインのフォルダ " +
                     "(user\\plugin\\YMM4TargetSizePlugin\\) に置いて再試行してください。");
+            }
+            if (preference == EncoderPreference.GpuFirst &&
+                !EncoderSelection.IsHardwareEncoder(bestEncoder))
+            {
+                AppendLog(gpuAttempted
+                    ? $"GpuFallback=GPUエンコーダが使えなかったためソフトウェア ({bestEncoder}) で出力します"
+                    : $"GpuFallback=GPUエンコーダを持つffmpegが見つからなかったためソフトウェア ({bestEncoder}) で出力します");
             }
             _ffmpegPath = bestPath;
             _videoEncoder = bestEncoder;
@@ -480,6 +525,76 @@ namespace YMM4TargetSizePlugin
                     return new HashSet<string>();
                 }
             });
+        }
+
+        /// <summary>
+        /// ハードウェアエンコーダがこのPCで実際に動くか、小さなテストエンコードで確認する。
+        /// -encoders 一覧にあるだけでは動作保証にならない (GPUが無い/ドライバ不一致で
+        /// 実行時に失敗する) ため、フレームを受け取る前にここで弾く。
+        /// 本番と同じエンコーダ引数 (BuildEncoderArguments) で testsrc を10フレーム
+        /// エンコードし、終了コード0なら合格。結果はパス+エンコーダ単位でキャッシュする。
+        /// </summary>
+        private bool VerifyHardwareEncoder(string ffmpegPath, string encoder)
+        {
+            string key = ffmpegPath + "\n" + encoder;
+            if (GpuProbeCache.TryGetValue(key, out bool cached))
+            {
+                AppendLog($"GpuProbe[{encoder}@{ffmpegPath}]={(cached ? "OK" : "NG")} (cached)");
+                return cached;
+            }
+
+            bool ok = false;
+            string detail;
+            try
+            {
+                string arguments =
+                    "-hide_banner -f lavfi -i testsrc=size=320x240:rate=10 -frames:v 10 -an " +
+                    $"{EncoderSelection.BuildEncoderArguments(encoder, 1000)} -f null -";
+                var psi = new ProcessStartInfo
+                {
+                    FileName = ffmpegPath,
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                };
+                using var process = new Process { StartInfo = psi };
+                process.Start();
+                var stdoutTask = process.StandardOutput.ReadToEndAsync();
+                var stderrTask = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(15000))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    detail = "timeout";
+                }
+                else
+                {
+                    _ = stdoutTask.GetAwaiter().GetResult();
+                    string stderr = stderrTask.GetAwaiter().GetResult();
+                    ok = process.ExitCode == 0;
+                    detail = ok ? "exit=0" : $"exit={process.ExitCode} {LastLines(stderr, 3)}";
+                }
+            }
+            catch (Exception ex)
+            {
+                detail = ex.Message;
+            }
+            GpuProbeCache[key] = ok;
+            AppendLog($"GpuProbe[{encoder}@{ffmpegPath}]={(ok ? "OK" : "NG")} {detail}");
+            return ok;
+        }
+
+        /// <summary>ログ用に末尾数行だけを1行に潰す。</summary>
+        private static string LastLines(string text, int count)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return "";
+            var lines = text.Split('\n')
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0)
+                .TakeLast(count);
+            string joined = string.Join(" / ", lines);
+            return joined.Length > 500 ? joined[..500] : joined;
         }
 
         // ---------------- ログ ----------------

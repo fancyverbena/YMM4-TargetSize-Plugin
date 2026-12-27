@@ -135,4 +135,55 @@ CheckEncoder("none", """
  A....D aac                  AAC (Advanced Audio Coding)
 """, null);
 
+// ---- エンコーダ選択モード (自動 / GPU優先 / ソフトウェアのみ) のチェック ----
+void CheckEncoderMode(string label, string[] available, EncoderPreference preference, string? expected)
+{
+    string? chosen = EncoderSelection.ChooseEncoder(
+        new HashSet<string>(available), preference);
+    Console.WriteLine($"--- EncoderSelection[{preference}]: {label}");
+    Console.WriteLine($"  available={string.Join(",", available)} chosen={chosen ?? "(none)"} expected={expected ?? "(none)"}");
+    Check(chosen == expected, $"{preference}: {label}");
+}
+
+// 自動 (画質優先): libx264 が GPU より先、同梱ffmpeg相当では libopenh264 が amf より先
+CheckEncoderMode("libx264+nvenc -> libx264",
+    new[] { "libx264", "h264_nvenc" }, EncoderPreference.Auto, "libx264");
+CheckEncoderMode("libopenh264+amf -> libopenh264",
+    new[] { "libopenh264", "h264_amf" }, EncoderPreference.Auto, "libopenh264");
+CheckEncoderMode("amf only -> amf",
+    new[] { "h264_amf" }, EncoderPreference.Auto, "h264_amf");
+
+// GPU優先: NVENC > AMF > QSV > ソフトウェア
+CheckEncoderMode("nvenc+amf+qsv+libx264 -> nvenc",
+    new[] { "h264_qsv", "h264_amf", "h264_nvenc", "libx264" }, EncoderPreference.GpuFirst, "h264_nvenc");
+CheckEncoderMode("amf+libx264 -> amf (AMD機)",
+    new[] { "libx264", "libopenh264", "h264_amf" }, EncoderPreference.GpuFirst, "h264_amf");
+CheckEncoderMode("qsv+libopenh264 -> qsv",
+    new[] { "libopenh264", "h264_qsv" }, EncoderPreference.GpuFirst, "h264_qsv");
+CheckEncoderMode("GPU無し -> libx264へフォールバック",
+    new[] { "libopenh264", "libx264" }, EncoderPreference.GpuFirst, "libx264");
+CheckEncoderMode("何も無し -> null",
+    Array.Empty<string>(), EncoderPreference.GpuFirst, null);
+
+// ソフトウェアのみ: GPUがあっても使わない
+CheckEncoderMode("amf+libopenh264 -> libopenh264",
+    new[] { "h264_amf", "libopenh264" }, EncoderPreference.SoftwareOnly, "libopenh264");
+CheckEncoderMode("nvenc+libx264 -> libx264",
+    new[] { "h264_nvenc", "libx264" }, EncoderPreference.SoftwareOnly, "libx264");
+CheckEncoderMode("GPUのみ -> null",
+    new[] { "h264_amf", "h264_nvenc", "h264_qsv" }, EncoderPreference.SoftwareOnly, null);
+
+// 順位とハードウェア判定
+Check(EncoderSelection.PreferenceRank("h264_nvenc", EncoderPreference.GpuFirst) == 0,
+    "nvenc is rank 0 in GpuFirst");
+Check(EncoderSelection.PreferenceRank("h264_amf", EncoderPreference.SoftwareOnly) == int.MaxValue,
+    "amf is unranked in SoftwareOnly");
+Check(EncoderSelection.PreferenceRank("libx264") == 0, "libx264 is rank 0 in Auto (default)");
+Check(EncoderSelection.IsHardwareEncoder("h264_amf") &&
+      EncoderSelection.IsHardwareEncoder("h264_nvenc") &&
+      EncoderSelection.IsHardwareEncoder("h264_qsv") &&
+      !EncoderSelection.IsHardwareEncoder("libx264") &&
+      !EncoderSelection.IsHardwareEncoder("libopenh264"),
+    "IsHardwareEncoder classification");
+
 Console.WriteLine("Done.");

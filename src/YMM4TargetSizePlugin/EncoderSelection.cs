@@ -7,11 +7,26 @@
 //   --disable-libx264 --disable-libx265 でビルドされており、libx264 が無い。
 //   代わりに libopenh264 / h264_amf 等が入っている。
 //   そのため決め打ちせず、ffmpeg -encoders を調べて使えるものを選ぶ。
+//
+// エンコーダ選択モード (v1.2.0):
+//   自動 (既定・画質優先) / GPU優先 (高速) / ソフトウェアのみ の3モード。
+//   ただし -encoders に載っていることは「そのPCで実際に動く」保証にならない
+//   (例: NVIDIA GPU の無いPCでも h264_nvenc は一覧に出るが実行時に失敗する)。
+//   そのためハードウェアエンコーダは FfmpegEncoder 側で事前に小さなテスト
+//   エンコードを行い、実際に成功したものだけを候補にする。
 namespace YMM4TargetSizePlugin
 {
+    /// <summary>映像エンコーダの選択モード。設定画面で選ぶ。</summary>
+    public enum EncoderPreference
+    {
+        Auto = 0,         // 自動 (画質優先): libx264 > libopenh264 > GPU
+        GpuFirst = 1,     // GPU優先 (高速): NVENC > AMF > QSV > ソフトウェア
+        SoftwareOnly = 2, // ソフトウェアのみ: libx264 > libopenh264
+    }
+
     internal static class EncoderSelection
     {
-        /// <summary>MP4 向け H.264 エンコーダの優先順位。</summary>
+        /// <summary>自動モード (画質優先) の MP4 向け H.264 エンコーダ優先順位。</summary>
         public static readonly string[] PreferredEncoders =
         {
             "libx264",      // 画質・ビットレート追従が最も良い
@@ -20,6 +35,35 @@ namespace YMM4TargetSizePlugin
             "h264_nvenc",   // NVIDIA GPU
             "h264_qsv",     // Intel GPU
         };
+
+        /// <summary>GPU優先モード (高速) の優先順位。GPUが使えなければソフトウェアへ落ちる。</summary>
+        public static readonly string[] GpuPreferredEncoders =
+        {
+            "h264_nvenc",   // NVIDIA GPU
+            "h264_amf",     // AMD GPU
+            "h264_qsv",     // Intel GPU
+            "libx264",
+            "libopenh264",
+        };
+
+        /// <summary>ソフトウェアのみモードの優先順位。</summary>
+        public static readonly string[] SoftwareEncoders =
+        {
+            "libx264",
+            "libopenh264",
+        };
+
+        /// <summary>選択モードに応じた優先順位表を返す。</summary>
+        public static string[] PreferenceOrder(EncoderPreference preference) => preference switch
+        {
+            EncoderPreference.GpuFirst => GpuPreferredEncoders,
+            EncoderPreference.SoftwareOnly => SoftwareEncoders,
+            _ => PreferredEncoders,
+        };
+
+        /// <summary>GPU (ハードウェア) エンコーダかどうか。事前テストが必要なのはこちら。</summary>
+        public static bool IsHardwareEncoder(string encoder) =>
+            encoder is "h264_nvenc" or "h264_amf" or "h264_qsv";
 
         /// <summary>
         /// `ffmpeg -hide_banner -encoders` の出力からエンコーダ名の集合を取り出す。
@@ -56,20 +100,33 @@ namespace YMM4TargetSizePlugin
             return true;
         }
 
-        /// <summary>利用可能な中から優先順位で1つ選ぶ。無ければ null。</summary>
-        public static string? ChooseEncoder(IReadOnlyCollection<string> available)
+        /// <summary>利用可能な中から自動モードの優先順位で1つ選ぶ。無ければ null。</summary>
+        public static string? ChooseEncoder(IReadOnlyCollection<string> available) =>
+            ChooseEncoder(available, EncoderPreference.Auto);
+
+        /// <summary>
+        /// 利用可能な中から選択モードの優先順位で1つ選ぶ。無ければ null。
+        /// 注意: ここでの「利用可能」は -encoders 一覧にあるという意味で、
+        /// ハードウェアエンコーダが実際に動くかは別途事前テストで確認する。
+        /// </summary>
+        public static string? ChooseEncoder(
+            IReadOnlyCollection<string> available, EncoderPreference preference)
         {
-            foreach (string preferred in PreferredEncoders)
+            foreach (string preferred in PreferenceOrder(preference))
             {
                 if (available.Contains(preferred)) return preferred;
             }
             return null;
         }
 
-        /// <summary>優先順位の順位 (小さいほど優先)。対象外は int.MaxValue。</summary>
-        public static int PreferenceRank(string encoder)
+        /// <summary>自動モードでの優先順位の順位 (小さいほど優先)。対象外は int.MaxValue。</summary>
+        public static int PreferenceRank(string encoder) =>
+            PreferenceRank(encoder, EncoderPreference.Auto);
+
+        /// <summary>選択モードでの優先順位の順位 (小さいほど優先)。対象外は int.MaxValue。</summary>
+        public static int PreferenceRank(string encoder, EncoderPreference preference)
         {
-            int index = Array.IndexOf(PreferredEncoders, encoder);
+            int index = Array.IndexOf(PreferenceOrder(preference), encoder);
             return index >= 0 ? index : int.MaxValue;
         }
 

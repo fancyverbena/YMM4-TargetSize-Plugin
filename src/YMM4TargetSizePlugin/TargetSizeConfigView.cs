@@ -26,6 +26,9 @@ namespace YMM4TargetSizePlugin
         private readonly TextBox _videoBitrateBox;
         private readonly TextBox _audioBitrateBox;
         private readonly TextBox _marginBox;
+        private readonly RadioButton _encoderAutoRadio;
+        private readonly RadioButton _encoderGpuRadio;
+        private readonly RadioButton _encoderSoftwareRadio;
         private readonly TextBlock _estimateText;
 
         public TargetSizeConfigView(TargetSizeSettings settings, VideoInfo videoInfo, int lengthFrames)
@@ -79,6 +82,45 @@ namespace YMM4TargetSizePlugin
 
             panel.Children.Add(new TextBlock
             {
+                Text = "エンコーダ選択",
+                Margin = new Thickness(0, 8, 0, 2)
+            });
+            _encoderAutoRadio = new RadioButton
+            {
+                Content = "自動（画質優先・libx264優先）",
+                GroupName = "EncoderPreference",
+                IsChecked = _settings.EncoderPreference == EncoderPreference.Auto,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            _encoderGpuRadio = new RadioButton
+            {
+                Content = "GPU優先（高速）",
+                GroupName = "EncoderPreference",
+                IsChecked = _settings.EncoderPreference == EncoderPreference.GpuFirst,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            _encoderSoftwareRadio = new RadioButton
+            {
+                Content = "ソフトウェアのみ",
+                GroupName = "EncoderPreference",
+                IsChecked = _settings.EncoderPreference == EncoderPreference.SoftwareOnly,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            panel.Children.Add(_encoderAutoRadio);
+            panel.Children.Add(_encoderGpuRadio);
+            panel.Children.Add(_encoderSoftwareRadio);
+            panel.Children.Add(new TextBlock
+            {
+                Text = "GPUエンコード（NVIDIA NVENC / AMD AMF / Intel QSV）は高速ですが、" +
+                       "同ビットレートでは画質がやや劣り、容量の精度もソフトウェアより粗くなります" +
+                       "（超過した場合は自動リトライで補正します）。" +
+                       "使えるGPUが無い場合は自動でソフトウェアエンコードに切り替わります。",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 2)
+            });
+
+            panel.Children.Add(new TextBlock
+            {
                 Text = "プリセット目安 (目標容量指定): 10MB=動作テスト / 25MB=Discord無料 / 100MB / 512MB=X",
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 6, 0, 0)
@@ -94,6 +136,9 @@ namespace YMM4TargetSizePlugin
             _videoBitrateBox.TextChanged += (_, _) => Refresh();
             _audioBitrateBox.TextChanged += (_, _) => Refresh();
             _marginBox.TextChanged += (_, _) => Refresh();
+            _encoderAutoRadio.Checked += (_, _) => Refresh();
+            _encoderGpuRadio.Checked += (_, _) => Refresh();
+            _encoderSoftwareRadio.Checked += (_, _) => Refresh();
 
             Content = panel;
             UpdateModeEnabled();
@@ -123,6 +168,10 @@ namespace YMM4TargetSizePlugin
                 _settings.AudioBitrateKbps = audio;
             if (double.TryParse(_marginBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var margin))
                 _settings.MarginPercent = margin;
+            _settings.EncoderPreference =
+                _encoderGpuRadio.IsChecked == true ? EncoderPreference.GpuFirst :
+                _encoderSoftwareRadio.IsChecked == true ? EncoderPreference.SoftwareOnly :
+                EncoderPreference.Auto;
         }
 
         private void UpdateModeEnabled()
