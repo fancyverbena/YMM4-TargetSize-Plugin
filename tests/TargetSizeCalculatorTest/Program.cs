@@ -18,7 +18,7 @@ void Run(double targetMB, double durationSec, int audioKbps, double margin, int 
 
 // 課題で指定されたケース
 Run(100, 600, 128, 3, 1920, 1080, "600s / 100MB / 128kbps (10分, Discord等)");
-Run(25, 60, 128, 3, 1920, 1080, "60s / 25MB / 128kbps (1分, Discord無料枠)");
+Run(10, 60, 128, 3, 1920, 1080, "60s / 10MB / 128kbps (1分, Discord無料枠)");
 Run(512, 1800, 192, 3, 1920, 1080, "1800s / 512MB / 192kbps (30分, X等)");
 // 追加ケース
 Run(10, 60, 128, 3, 1920, 1080, "60s / 10MB (プラグイン動作テスト用: 小容量)");

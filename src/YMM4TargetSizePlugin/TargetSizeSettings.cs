@@ -18,7 +18,7 @@ namespace YMM4TargetSizePlugin
         /// <summary>出力モード。既定は目標容量指定。</summary>
         public OutputMode Mode { get; set; } = OutputMode.TargetSize;
 
-        /// <summary>目標容量 (MB)。プリセット例: 10 (テスト) / 25 (Discord無料) / 100 / 512 (X)</summary>
+        /// <summary>目標容量 (MB)。プリセット例: 10 (Discord無料) / 50 (Nitro Basic) / 512 (X)</summary>
         public double TargetSizeMB { get; set; } = 100;
 
         /// <summary>

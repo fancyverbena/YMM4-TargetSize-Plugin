@@ -121,7 +121,7 @@ namespace YMM4TargetSizePlugin
 
             panel.Children.Add(new TextBlock
             {
-                Text = "プリセット目安 (目標容量指定): 10MB=動作テスト / 25MB=Discord無料 / 100MB / 512MB=X",
+                Text = "プリセット目安 (目標容量指定): 10MB=Discord無料 / 50MB=Nitro Basic / 512MB=X",
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 6, 0, 0)
             });

@@ -38,7 +38,7 @@ namespace YMM4TargetSizePlugin
         private string _secondsText = "0";
         private string _videoBitrateText = "12000";
         private string _audioBitrateText = "128";
-        private string _targetSizeText = "25";
+        private string _targetSizeText = "10";
 
         public string MinutesText
         {
@@ -109,8 +109,8 @@ namespace YMM4TargetSizePlugin
                 string Fit(double limitMB, string label) =>
                     $"{label}: {(estimated <= limitMB ? "○ 収まります" : "× 超えます")}";
                 return string.Join("\n",
-                    Fit(25, "25MB (Discord無料)"),
-                    Fit(100, "100MB"),
+                    Fit(10, "10MB (Discord無料)"),
+                    Fit(50, "50MB (Nitro Basic)"),
                     Fit(512, "512MB (X)"));
             }
         }
