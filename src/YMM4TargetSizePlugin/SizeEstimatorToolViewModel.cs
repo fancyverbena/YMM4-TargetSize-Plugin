@@ -73,7 +73,16 @@ namespace YMM4TargetSizePlugin
         private double DurationSeconds =>
             Parse(_minutesText) * 60.0 + Parse(_secondsText);
 
-        private int AudioBitrateKbps => (int)Math.Round(Parse(_audioBitrateText));
+        // 不正入力 (NaN / Infinity / 負値 / 桁あふれ) は -1 として扱い、計算へ進ませない。
+        private int AudioBitrateKbps
+        {
+            get
+            {
+                double value = Parse(_audioBitrateText);
+                if (!double.IsFinite(value) || value < 0 || value > 100000) return -1;
+                return (int)Math.Round(value);
+            }
+        }
 
         /// <summary>ビットレートと長さからの推定容量表示。</summary>
         public string EstimateText
@@ -82,11 +91,14 @@ namespace YMM4TargetSizePlugin
             {
                 double duration = DurationSeconds;
                 double videoKbps = Parse(_videoBitrateText);
-                if (duration <= 0 || videoKbps <= 0)
-                    return "長さと映像ビットレートを入力してください。";
+                if (!double.IsFinite(duration) || !double.IsFinite(videoKbps) ||
+                    duration <= 0 || videoKbps <= 0 || AudioBitrateKbps < 0)
+                    return "長さと映像ビットレートに有限の正の数値を入力してください。";
 
                 var r = TargetSizeCalculator.CalculateFromBitrate(
                     videoKbps, duration, AudioBitrateKbps, 1920, 1080);
+                if (r.Warning == QualityWarning.Impossible)
+                    return r.Message;
                 string size = r.EstimatedSizeMB >= 1024.0
                     ? $"{r.EstimatedSizeMB:F1} MB ({r.EstimatedSizeMB / 1024.0:F2} GB)"
                     : $"{r.EstimatedSizeMB:F1} MB";
@@ -101,7 +113,8 @@ namespace YMM4TargetSizePlugin
             {
                 double duration = DurationSeconds;
                 double videoKbps = Parse(_videoBitrateText);
-                if (duration <= 0 || videoKbps <= 0)
+                if (!double.IsFinite(duration) || !double.IsFinite(videoKbps) ||
+                    duration <= 0 || videoKbps <= 0 || AudioBitrateKbps < 0)
                     return "";
 
                 double estimated = TargetSizeCalculator.EstimateSizeMB(
@@ -122,8 +135,9 @@ namespace YMM4TargetSizePlugin
             {
                 double duration = DurationSeconds;
                 double targetMB = Parse(_targetSizeText);
-                if (duration <= 0 || targetMB <= 0)
-                    return "長さと目標容量を入力してください。";
+                if (!double.IsFinite(duration) || !double.IsFinite(targetMB) ||
+                    duration <= 0 || targetMB <= 0 || AudioBitrateKbps < 0)
+                    return "長さと目標容量に有限の正の数値を入力してください。";
 
                 var r = TargetSizeCalculator.Calculate(
                     targetMB, duration, AudioBitrateKbps, 3.0, 1920, 1080);
@@ -134,10 +148,13 @@ namespace YMM4TargetSizePlugin
             }
         }
 
+        // 読めない入力・NaN / Infinity は NaN を返し、呼び出し側の有限値チェックで弾く。
+        // (double.TryParse は "NaN" / "Infinity" も成功として読むため明示チェックが必要)
         private static double Parse(string text)
             => double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+               && double.IsFinite(value)
                 ? value
-                : 0;
+                : double.NaN;
 
         private void SetField(ref string field, string value, [CallerMemberName] string? propertyName = null)
         {

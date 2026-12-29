@@ -31,6 +31,13 @@ namespace YMM4TargetSizePlugin
         private readonly RadioButton _encoderSoftwareRadio;
         private readonly TextBlock _estimateText;
 
+        // 各入力欄が「有限で妥当な数値」かどうか。NaN / Infinity や
+        // 非正値が入っている欄は false になり、推定表示は計算せず不正表示になる。
+        private bool _targetValid = true;
+        private bool _videoBitrateValid = true;
+        private bool _audioBitrateValid = true;
+        private bool _marginValid = true;
+
         public TargetSizeConfigView(TargetSizeSettings settings, VideoInfo videoInfo, int lengthFrames)
         {
             _settings = settings;
@@ -155,23 +162,44 @@ namespace YMM4TargetSizePlugin
             return box;
         }
 
+        /// <summary>
+        /// 有限の数値として読めた場合だけ true。
+        /// double.TryParse は "NaN" / "Infinity" も成功として読むため、有限値チェックが必須。
+        /// </summary>
+        private static bool TryParseFinite(string text, out double value)
+            => double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out value)
+               && double.IsFinite(value);
+
         private void SyncToSettings()
         {
-            _settings.Mode = _bitrateModeRadio.IsChecked == true
-                ? OutputMode.Bitrate
-                : OutputMode.TargetSize;
-            if (double.TryParse(_targetSizeBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var target))
-                _settings.TargetSizeMB = target;
-            if (int.TryParse(_videoBitrateBox.Text, out var video))
-                _settings.VideoBitrateKbps = video;
-            if (int.TryParse(_audioBitrateBox.Text, out var audio))
-                _settings.AudioBitrateKbps = audio;
-            if (double.TryParse(_marginBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var margin))
-                _settings.MarginPercent = margin;
-            _settings.EncoderPreference =
-                _encoderGpuRadio.IsChecked == true ? EncoderPreference.GpuFirst :
-                _encoderSoftwareRadio.IsChecked == true ? EncoderPreference.SoftwareOnly :
-                EncoderPreference.Auto;
+            // 不正な入力は設定へ書き込まない (最後の妥当値を保持し、推定表示で知らせる)。
+            _targetValid = TryParseFinite(_targetSizeBox.Text, out var target) && target > 0;
+            _videoBitrateValid = int.TryParse(_videoBitrateBox.Text, out var video) && video > 0;
+            _audioBitrateValid = int.TryParse(_audioBitrateBox.Text, out var audio) && audio >= 0;
+            _marginValid = TryParseFinite(_marginBox.Text, out var margin) && margin >= 0;
+
+            lock (_settings.SyncRoot)
+            {
+                _settings.Mode = _bitrateModeRadio.IsChecked == true
+                    ? OutputMode.Bitrate
+                    : OutputMode.TargetSize;
+                if (_targetValid)
+                    _settings.TargetSizeMB = target;
+                if (_videoBitrateValid)
+                    _settings.VideoBitrateKbps = video;
+                if (_audioBitrateValid)
+                    _settings.AudioBitrateKbps = audio;
+                if (_marginValid)
+                    _settings.MarginPercent = margin;
+                _settings.EncoderPreference =
+                    _encoderGpuRadio.IsChecked == true ? EncoderPreference.GpuFirst :
+                    _encoderSoftwareRadio.IsChecked == true ? EncoderPreference.SoftwareOnly :
+                    EncoderPreference.Auto;
+            }
+
+            // 次回ダイアログの初期値として覚える (複製で保持されるため、
+            // この画面や進行中の出力とは連動しない)。
+            TargetSizeSettingsStore.RememberLastUsed(_settings);
         }
 
         private void UpdateModeEnabled()
@@ -187,6 +215,17 @@ namespace YMM4TargetSizePlugin
             // VideoInfo.FPS は int (公式 YMM4 v4.58.0.0 の実 DLL で確認済み)。
             double fps = videoInfo.FPS;
             double duration = (fps > 0 && lengthFrames > 0) ? lengthFrames / fps : 0;
+
+            // 現在のモードで使う欄に不正値があれば、計算せず不正表示にする。
+            bool inputsValid = _settings.Mode == OutputMode.Bitrate
+                ? _videoBitrateValid && _audioBitrateValid
+                : _targetValid && _audioBitrateValid && _marginValid;
+            if (!inputsValid)
+            {
+                _estimateText.Text = "入力値が不正です。有限の数値を入力してください" +
+                    "（目標容量・映像ビットレートは正の値、音声ビットレート・安全マージンは 0 以上）。";
+                return;
+            }
 
             if (_settings.Mode == OutputMode.Bitrate)
             {

@@ -85,9 +85,24 @@ namespace YMM4TargetSizePlugin
         private long _videoFrames;
         private long _audioSamples; // L/R 合計の float 数
 
+        // settings はライター生成時に取ったスナップショット (複製) であること。
+        // 共有状態を渡すと、出力中に別の出力の設定変更が混線する。
         public FfmpegEncoder(string outputPath, TargetSizeSettings settings, TargetSizeResult calc,
                              int width, int height, int fps, int hz)
         {
+            // 最終ガード: NaN / Infinity / 非正のビットレートを ffmpeg 引数へ変換しない。
+            if (!double.IsFinite(calc.VideoBitrateKbps) || calc.VideoBitrateKbps <= 0 ||
+                calc.VideoBitrateKbps > 1_000_000)
+            {
+                throw new InvalidOperationException(
+                    $"映像ビットレートが不正なため出力できません (VideoBitrateKbps={calc.VideoBitrateKbps})。" +
+                    "目標容量・ビットレート・安全マージンに有限の数値を入力してください。");
+            }
+            if (calc.AudioBitrateKbps < 0 || settings.AudioBitrateKbps < 0)
+            {
+                throw new InvalidOperationException(
+                    $"音声ビットレートが不正なため出力できません (AudioBitrateKbps={calc.AudioBitrateKbps})。");
+            }
             _outputPath = outputPath;
             _settings = settings;
             _calc = calc;
@@ -97,7 +112,17 @@ namespace YMM4TargetSizePlugin
             _hz = hz > 0 ? hz : 44100;
         }
 
-        private int VideoKbps => Math.Max(10, (int)Math.Round(_calc.VideoBitrateKbps));
+        private int VideoKbps
+        {
+            get
+            {
+                double kbps = _calc.VideoBitrateKbps;
+                if (!double.IsFinite(kbps) || kbps <= 0 || kbps > 1_000_000)
+                    throw new InvalidOperationException(
+                        $"映像ビットレートが不正なため出力できません (VideoBitrateKbps={kbps})。");
+                return Math.Max(10, (int)Math.Round(kbps));
+            }
+        }
 
         public void Start()
         {
@@ -254,7 +279,7 @@ namespace YMM4TargetSizePlugin
             {
                 _audioProcess ??= StartFfmpeg(
                     $"-y -f f32le -ar {_hz} -ac 2 -i pipe:0 -vn " +
-                    $"-c:a aac -b:a {_settings.AudioBitrateKbps}k -ar {_hz} \"{_audioTempPath}\"",
+                    $"-c:a aac -b:a {_calc.AudioBitrateKbps}k -ar {_hz} \"{_audioTempPath}\"",
                     "audio");
                 var bytes = new byte[samples.Length * sizeof(float)];
                 Buffer.BlockCopy(samples, 0, bytes, 0, bytes.Length);
@@ -314,7 +339,8 @@ namespace YMM4TargetSizePlugin
                               $"TargetSizeMB={_calc.TargetSizeMB} " +
                               $"RatioPercent={actualBytes / targetBytes * 100:F1}");
 
-                    if (actualBytes > targetBytes * 1.02)
+                    if (double.IsFinite(targetBytes) && targetBytes > 0 &&
+                        actualBytes > targetBytes * 1.02)
                     {
                         // 目標超過: 映像ビットレートを下げて 1 回だけ再エンコードする。
                         int reducedKbps = Math.Max(10,

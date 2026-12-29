@@ -186,4 +186,112 @@ Check(EncoderSelection.IsHardwareEncoder("h264_amf") &&
       !EncoderSelection.IsHardwareEncoder("libopenh264"),
     "IsHardwareEncoder classification");
 
+// ---- 非有限値 (NaN / Infinity) のガード (v1.2.1) ----
+bool AllFinite(TargetSizeResult r) =>
+    double.IsFinite(r.TargetSizeMB) && double.IsFinite(r.DurationSeconds) &&
+    double.IsFinite(r.MarginPercent) && double.IsFinite(r.TotalBitrateKbps) &&
+    double.IsFinite(r.VideoBitrateKbps) && double.IsFinite(r.EstimatedSizeMB);
+
+foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+{
+    var rTarget = TargetSizeCalculator.Calculate(bad, 600, 128, 3, 1920, 1080);
+    Check(rTarget.Warning == QualityWarning.Impossible && AllFinite(rTarget),
+        $"Calculate target={bad} -> Impossible, finite outputs");
+    var rDuration = TargetSizeCalculator.Calculate(100, bad, 128, 3, 1920, 1080);
+    Check(rDuration.Warning == QualityWarning.Impossible && AllFinite(rDuration),
+        $"Calculate duration={bad} -> Impossible, finite outputs");
+    var rMargin = TargetSizeCalculator.Calculate(100, 600, 128, bad, 1920, 1080);
+    Check(rMargin.Warning == QualityWarning.Impossible && AllFinite(rMargin),
+        $"Calculate margin={bad} -> Impossible, finite outputs");
+    var rBitrate = TargetSizeCalculator.CalculateFromBitrate(bad, 600, 128, 1920, 1080);
+    Check(rBitrate.Warning == QualityWarning.Impossible && AllFinite(rBitrate),
+        $"CalculateFromBitrate video={bad} -> Impossible, finite outputs");
+    // 長さが非有限なビットレートモードは「長さ不明」として推定0でエンコード可
+    var rBitrateDur = TargetSizeCalculator.CalculateFromBitrate(8000, bad, 128, 1920, 1080);
+    Check(rBitrateDur.Warning != QualityWarning.Impossible &&
+          rBitrateDur.EstimatedSizeMB == 0 && AllFinite(rBitrateDur),
+        $"CalculateFromBitrate duration={bad} -> estimate 0, finite outputs");
+    Check(TargetSizeCalculator.EstimateSizeMB(bad, 600) == 0,
+        $"EstimateSizeMB total={bad} -> 0");
+    Check(TargetSizeCalculator.EstimateSizeMB(8128, bad) == 0,
+        $"EstimateSizeMB duration={bad} -> 0");
+    Check(TargetSizeCalculator.EvaluateQuality(bad, 1920, 1080).warning == QualityWarning.Severe,
+        $"EvaluateQuality video={bad} -> Severe");
+}
+
+// 有限でも桁あふれで Infinity になるケース
+var hugeTarget = TargetSizeCalculator.Calculate(1e308, 600, 128, 3, 1920, 1080);
+Check(hugeTarget.Warning == QualityWarning.Impossible && AllFinite(hugeTarget),
+    "Calculate target=1e308 -> Impossible (overflow guard)");
+var hugeBitrate = TargetSizeCalculator.CalculateFromBitrate(1e308, 600, 128, 1920, 1080);
+Check(hugeBitrate.Warning == QualityWarning.Impossible && AllFinite(hugeBitrate),
+    "CalculateFromBitrate video=1e308 -> Impossible (overflow guard)");
+Check(TargetSizeCalculator.EstimateSizeMB(1e308, 600) == 0,
+    "EstimateSizeMB overflow -> 0");
+
+// 負の音声ビットレート
+Check(TargetSizeCalculator.Calculate(100, 600, -128, 3, 1920, 1080).Warning == QualityWarning.Impossible,
+    "Calculate audio=-128 -> Impossible");
+Check(TargetSizeCalculator.CalculateFromBitrate(8000, 600, -128, 1920, 1080).Warning == QualityWarning.Impossible,
+    "CalculateFromBitrate audio=-128 -> Impossible");
+
+// ---- 設定スナップショットの分離 (v1.2.1) ----
+// 他テストと干渉しないよう固有の解像度を使う
+const int TW = 1234, TH = 567, TFPS = 24, THZ = 48000;
+
+// 設定画面AとBを同時に開き、それぞれ別の値を入れる
+var pendingA = TargetSizeSettingsStore.CreateConfigSettings("A", TW, TH, TFPS, THZ, 2400);
+pendingA.Settings.TargetSizeMB = 10;
+pendingA.Settings.MarginPercent = 3;
+TargetSizeSettingsStore.RememberLastUsed(pendingA.Settings);
+var pendingB = TargetSizeSettingsStore.CreateConfigSettings("B", TW, TH, TFPS, THZ, 4800);
+pendingB.Settings.TargetSizeMB = 512;
+pendingB.Settings.MarginPercent = 5;
+TargetSizeSettingsStore.RememberLastUsed(pendingB.Settings);
+
+// Bの編集がAの設定インスタンスへ影響していない
+Check(pendingA.Settings.TargetSizeMB == 10 && pendingA.Settings.MarginPercent == 3,
+    "config views have independent settings instances");
+
+// ライター生成: 同条件では最も新しい設定画面 (B) のスナップショットと長さが取れる
+var snapshotB = TargetSizeSettingsStore.TakeSnapshotForWriter(TW, TH, TFPS, THZ, out int lengthB, out string projectB);
+Check(snapshotB.TargetSizeMB == 512 && lengthB == 4800 && projectB == "B",
+    "snapshot takes newest matching pending export (B)");
+// スナップショット取得後にB側を変更してもスナップショットは変わらない
+pendingB.Settings.TargetSizeMB = 999;
+Check(snapshotB.TargetSizeMB == 512, "snapshot independent of later edits (B)");
+
+// 次のライター生成ではAが取れ、Aの長さが付いてくる
+var snapshotA = TargetSizeSettingsStore.TakeSnapshotForWriter(TW, TH, TFPS, THZ, out int lengthA, out string projectA);
+Check(snapshotA.TargetSizeMB == 10 && lengthA == 2400 && projectA == "A",
+    "snapshot takes remaining pending export (A) with its length");
+pendingA.Settings.TargetSizeMB = 777;
+Check(snapshotA.TargetSizeMB == 10, "snapshot independent of later edits (A)");
+
+// 保留が無ければ last-used (Bの編集内容) のスナップショット、長さ0
+var snapshotFallback = TargetSizeSettingsStore.TakeSnapshotForWriter(TW, TH, TFPS, THZ, out int lengthFallback, out _);
+Check(snapshotFallback.TargetSizeMB == 512 && lengthFallback == 0,
+    "no pending -> last-used snapshot, length 0");
+
+// 解像度が違う保留エントリは消費されない
+var pendingC = TargetSizeSettingsStore.CreateConfigSettings("C", 640, 360, 30, 44100, 900);
+pendingC.Settings.TargetSizeMB = 50;
+var snapshotOther = TargetSizeSettingsStore.TakeSnapshotForWriter(TW, TH, TFPS, THZ, out _, out _);
+Check(snapshotOther.TargetSizeMB == 512, "non-matching pending is not consumed");
+var snapshotC = TargetSizeSettingsStore.TakeSnapshotForWriter(640, 360, 30, 44100, out int lengthC, out _);
+Check(snapshotC.TargetSizeMB == 50 && lengthC == 900, "matching pending consumed later (C)");
+
+// Clone は非有限値・負値を既定へ戻す
+var dirty = new TargetSizeSettings
+{
+    TargetSizeMB = double.NaN,
+    MarginPercent = double.PositiveInfinity,
+    AudioBitrateKbps = -1,
+    VideoBitrateKbps = -5,
+};
+var cleaned = dirty.Clone();
+Check(cleaned.TargetSizeMB == 100 && cleaned.MarginPercent == 3 &&
+      cleaned.AudioBitrateKbps == 128 && cleaned.VideoBitrateKbps == 0,
+    "Clone sanitizes non-finite / negative values");
+
 Console.WriteLine("Done.");

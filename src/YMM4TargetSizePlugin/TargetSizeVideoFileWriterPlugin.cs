@@ -26,13 +26,19 @@ namespace YMM4TargetSizePlugin
 
         public IVideoFileWriter CreateVideoFileWriter(string path, VideoInfo videoInfo)
         {
-            // 設定画面で保持したフレーム数と VideoInfo から長さ(秒)を出す。
+            // 対応する設定画面の保留エントリから、設定のスナップショット (複製) と
+            // フレーム数を取る。ライター/エンコーダはこのスナップショットだけを読むため、
+            // 生成後に別の出力の設定を変えてもこの出力へ影響しない。
+            // 対応付けは VideoInfo の一致で行う (API が対応付け情報を渡さないため。
+            // 詳細と残る理論上の窓は TargetSizeSettings.cs のコメント参照)。
             // VideoInfo のプロパティ名・型は公式 YMM4 v4.58.0.0 の実 DLL で確認済み:
             // FPS / Hz / Width / Height はすべて int。
-            var settings = TargetSizeSettings.Current;
+            var settings = TargetSizeSettingsStore.TakeSnapshotForWriter(
+                videoInfo.Width, videoInfo.Height, videoInfo.FPS, videoInfo.Hz,
+                out int lengthFrames, out _);
             double fps = videoInfo.FPS;
-            double durationSeconds = (fps > 0 && settings.LengthFrames > 0)
-                ? settings.LengthFrames / fps
+            double durationSeconds = (fps > 0 && lengthFrames > 0)
+                ? lengthFrames / fps
                 : 0;
 
             var result = settings.Mode == OutputMode.Bitrate
@@ -63,10 +69,12 @@ namespace YMM4TargetSizePlugin
         public System.Windows.UIElement GetVideoConfigView(string projectName, VideoInfo videoInfo, int length)
         {
             // length はフレーム数 (サンプルのコメント: 「動画の長さ（フレーム数）」)
-            var settings = TargetSizeSettings.Current;
-            settings.LengthFrames = length;
-            settings.ProjectName = projectName;
-            return new TargetSizeConfigView(settings, videoInfo, length);
+            // 設定画面ごとに専用の設定インスタンスを作り、長さと一緒に保留する。
+            // 他の設定画面や進行中の出力と設定を共有しない。
+            var pending = TargetSizeSettingsStore.CreateConfigSettings(
+                projectName, videoInfo.Width, videoInfo.Height,
+                videoInfo.FPS, videoInfo.Hz, length);
+            return new TargetSizeConfigView(pending.Settings, videoInfo, length);
         }
 
         public bool NeedDownloadResources()

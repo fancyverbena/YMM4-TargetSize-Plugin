@@ -30,7 +30,8 @@ namespace YMM4TargetSizePlugin
 
         public TargetSizeVideoFileWriter(string path, VideoInfo videoInfo, TargetSizeResult calc, TargetSizeSettings settings)
         {
-            if (calc.Warning == QualityWarning.Impossible)
+            if (calc.Warning == QualityWarning.Impossible ||
+                !double.IsFinite(calc.VideoBitrateKbps) || calc.VideoBitrateKbps <= 0)
             {
                 throw new InvalidOperationException(
                     "出力ビットレートを計算できませんでした: " + calc.Message);
